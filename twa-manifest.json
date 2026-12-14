@@ -1,0 +1,25 @@
+{
+  "packageId": "com.oracleai.apworkspace",
+  "host": "oracle-ai-ap-platform.onrender.com",
+  "name": "Oracle AI Suite AP",
+  "launcherName": "Oracle AP",
+  "display": "standalone",
+  "themeColor": "#0b1322",
+  "navigationColor": "#0b1322",
+  "navigationColorDark": "#0b1322",
+  "backgroundColor": "#0b1322",
+  "enableNotifications": false,
+  "startUrl": "/",
+  "iconUrl": "https://oracle-ai-ap-platform.onrender.com/icon-512.png",
+  "maskableIconUrl": "https://oracle-ai-ap-platform.onrender.com/icon-512.png",
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "oracle-ap"
+  },
+  "fallbackType": "customtabs",
+  "enableSiteSettingsShortcut": "true",
+  "orientation": "default",
+  "fingerprints": []
+}

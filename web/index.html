@@ -3,13 +3,25 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#172f2c" />
+    <meta name="theme-color" content="#0b1322" />
+    <meta
+      name="description"
+      content="AI-Native Enterprise Oracle Accounts Payable Suite with LangGraph multi-agent orchestration and zero-trust guardrails."
+    />
     <link rel="manifest" href="/manifest.json" />
-    <link rel="icon" href="data:," />
-    <title>Oracle · Accounts payable</title>
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <title>Oracle AI Suite · Accounts Payable</title>
   </head>
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
+    <script>
+      if ("serviceWorker" in navigator) {
+        window.addEventListener("load", () => {
+          navigator.serviceWorker.register("/sw.js").catch(() => {});
+        });
+      }
+    </script>
   </body>
 </html>

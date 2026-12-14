@@ -128,10 +128,9 @@ def migrate(admin_dsn, password):
                 )
 
 
-def initialize():
-    cfg = cluster()
-    migrate(dsn(cfg, "postgres"), cfg["runtime"])
-    with psycopg.connect(dsn(cfg, "postgres")) as db:
+def seed_synthetic_tenants(admin_dsn):
+    """Populate the synthetic pilot tenants, vendors, POs, and receipts idempotently."""
+    with psycopg.connect(admin_dsn) as db:
         for tenant in TENANTS:
             db.execute(
                 "INSERT INTO ap.controls VALUES (%s,%s,true,%s) ON CONFLICT DO NOTHING",
@@ -153,7 +152,13 @@ def initialize():
                 "INSERT INTO ap.receipt VALUES (%s,'GR-230','PO-410','BR-20',8000) ON CONFLICT DO NOTHING",
                 (tenant,),
             )
-    if not (HOME / "app.json").exists():
+
+
+def write_synthetic_config(runtime_dsn, config_path=None):
+    """Generate synthetic demo-keys.json and app.json if not already present."""
+    target = Path(config_path) if config_path else HOME / "app.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists():
         keys, accounts = {}, []
         for tenant in TENANTS:
             for role in ("clerk", "finance", "executive", "qa"):
@@ -168,17 +173,24 @@ def initialize():
                         "digest": hashlib.sha256(token.encode()).hexdigest(),
                     }
                 )
-        save(HOME / "demo-keys.json", keys)
+        save(target.parent / "demo-keys.json", keys)
         save(
-            HOME / "app.json",
+            target,
             {
-                "dsn": dsn(cfg, "ap_runtime"),
+                "dsn": runtime_dsn,
                 "key": Fernet.generate_key().decode(),
                 "accounts": accounts,
                 "environment": "synthetic",
                 "policy": "domestic-po-v1",
             },
         )
+
+
+def initialize():
+    cfg = cluster()
+    migrate(dsn(cfg, "postgres"), cfg["runtime"])
+    seed_synthetic_tenants(dsn(cfg, "postgres"))
+    write_synthetic_config(dsn(cfg, "ap_runtime"))
     print("Synthetic tenants ready. Local sign-in keys are in .runtime/demo-keys.json.")
 
 

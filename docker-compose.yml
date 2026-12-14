@@ -27,6 +27,7 @@ services:
     environment:
       AP_ADMIN_DSN: "postgresql://ap_admin:admin_secure_pass@db:5432/oracle_ap"
       AP_CONFIG: "/app/.runtime/app.json"
+      PORT: "8765"
       GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
     volumes:

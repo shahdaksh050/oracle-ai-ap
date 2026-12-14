@@ -15,13 +15,17 @@ const labels = {
   queued: "Queued",
   dismissed: "Dismissed",
 };
+
 const sections = {
   invoices: "Invoice inbox",
   queue: "Payment queue",
   operations: "Operations",
   adapters: "Supplier adapters",
+  security: "Security interceptor",
+  agents: "AI Agents & API",
   context: "Search results",
 };
+
 const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
 const amount = (v) => (v == null ? "—" : inr.format(v));
 const stamp = (v) =>
@@ -29,6 +33,7 @@ const stamp = (v) =>
     dateStyle: "medium",
     timeStyle: "short",
   });
+
 const fieldNames = {
   number: "Invoice number",
   date: "Invoice date",
@@ -44,6 +49,7 @@ const fieldNames = {
   igst: "IGST",
   total: "Invoice total",
 };
+
 const lineKeys = ["po", "sku", "hsn", "qty", "unit_price", "gst_rate"];
 const lineNames = [
   "Purchase order",
@@ -54,6 +60,7 @@ const lineNames = [
   "GST rate (%)",
 ];
 const emptyLine = () => Object.fromEntries(lineKeys.map((k) => [k, ""]));
+
 async function api(path, method = "GET", body) {
   const opt = { method, credentials: "same-origin" };
   if (body instanceof FormData) opt.body = body;
@@ -75,6 +82,7 @@ async function api(path, method = "GET", body) {
   }
   return r.json();
 }
+
 function Brand() {
   return (
     <div className="brand">
@@ -82,17 +90,41 @@ function Brand() {
         O
       </span>
       <span>
-        Oracle <small>WORKSPACE</small>
+        Oracle <small>AI SUITE</small>
       </span>
     </div>
   );
 }
+
 function Badge({ stage }) {
-  return <span className={"badge " + stage}>{labels[stage] || stage}</span>;
+  return (
+    <span className={"badge " + String(stage).toLowerCase()}>
+      {labels[stage] || stage}
+    </span>
+  );
 }
+
 function SignIn({ done }) {
-  const [token, set] = useState(""),
-    [error, fail] = useState("");
+  const [token, set] = useState("");
+  const [error, fail] = useState("");
+  const [demo, setDemo] = useState([]);
+
+  useEffect(() => {
+    api("/demo-accounts")
+      .then((res) => setDemo(res.accounts || []))
+      .catch(() => setDemo([]));
+  }, []);
+
+  async function signInWithToken(value) {
+    fail("");
+    try {
+      await api("/session", "POST", { token: value });
+      await done();
+    } catch (err) {
+      fail(err.message);
+    }
+  }
+
   return (
     <main className="login">
       <Brand />
@@ -103,12 +135,7 @@ function SignIn({ done }) {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            try {
-              await api("/session", "POST", { token });
-              await done();
-            } catch (err) {
-              fail(err.message);
-            }
+            await signInWithToken(token);
           }}
         >
           <label>
@@ -123,20 +150,46 @@ function SignIn({ done }) {
           </label>
           <button className="primary">Sign in</button>
         </form>
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <p className="notice" role="alert">
+            {error}
+          </p>
+        )}
+        {demo.length > 0 && (
+          <div className="demo-box">
+            <p className="kicker">SYNTHETIC PILOT QUICK SIGN-IN</p>
+            <div className="demo-grid">
+              {demo
+                .filter((a) => a.tenant === "saffron")
+                .map((acc) => (
+                  <button
+                    key={acc.user}
+                    type="button"
+                    className="demo-btn"
+                    onClick={() => signInWithToken(acc.token)}
+                  >
+                    <strong>{acc.user}</strong>
+                    <span>{acc.role} workspace</span>
+                  </button>
+                ))}
+            </div>
+          </div>
+        )}
       </div>
     </main>
   );
 }
+
 function Correction({ doc, onSave, cancel }) {
   const [f, set] = useState(() => ({
     ...Object.fromEntries(Object.keys(fieldNames).map((k) => [k, ""])),
     ...doc.fields,
     lines: doc.fields.lines?.length ? doc.fields.lines : [emptyLine()],
   }));
-  const [reason, why] = useState(""),
-    [page, at] = useState(1);
+  const [reason, why] = useState("");
+  const [page, at] = useState(1);
   const field = (k, v) => set({ ...f, [k]: v });
+
   return (
     <form
       className="panel"
@@ -231,13 +284,14 @@ function Correction({ doc, onSave, cancel }) {
     </form>
   );
 }
+
 function Detail({ doc, me, action, back }) {
-  const [edit, setEdit] = useState(false),
-    [why, reason] = useState(""),
-    [closing, close] = useState(false);
-  const base = "/workflows/" + doc.id,
-    mutate = (suffix, data, method = "POST") =>
-      action(() => api(base + suffix, method, data), doc.id);
+  const [edit, setEdit] = useState(false);
+  const [why, reason] = useState("");
+  const [closing, close] = useState(false);
+  const base = "/workflows/" + doc.id;
+  const mutate = (suffix, data, method = "POST") =>
+    action(() => api(base + suffix, method, data), doc.id);
   const source = "/api" + base + "/source";
   const clerk = me.role === "clerk";
   const open = [
@@ -248,6 +302,7 @@ function Detail({ doc, me, action, back }) {
     "batch_finance",
     "batch_executive",
   ].includes(doc.stage);
+
   const panels = {
     source: (
       <section className="panel">
@@ -331,6 +386,7 @@ function Detail({ doc, me, action, back }) {
       </section>
     ),
   };
+
   return (
     <>
       <button className="back" onClick={back}>
@@ -345,10 +401,12 @@ function Detail({ doc, me, action, back }) {
       </div>
       {doc.batch && (
         <section className="panel">
-          <h3>Approval batch · {amount(doc.batch.amount_exact ?? doc.batch.amount)}</h3>
+          <h3>
+            Approval batch · {amount(doc.batch.amount_exact ?? doc.batch.amount)}
+          </h3>
           {doc.batch.items.map((member) => (
             <p key={member.id}>
-              {member.number} ? {member.supplier} ? version {member.version} ?{" "}
+              {member.number} · {member.supplier} · version {member.version} ·{" "}
               {amount(member.total)}
             </p>
           ))}
@@ -452,9 +510,11 @@ function Detail({ doc, me, action, back }) {
     </>
   );
 }
+
 function Adapters({ rows, me, run }) {
-  const [label, setLabel] = useState(""),
-    [target, setTarget] = useState("number");
+  const [label, setLabel] = useState("");
+  const [target, setTarget] = useState("number");
+
   return (
     <>
       {["qa", "clerk"].includes(me.role) && (
@@ -486,7 +546,7 @@ function Adapters({ rows, me, run }) {
               ))}
             </select>
           </label>
-          <button>Stage adapter</button>
+          <button className="primary">Stage adapter</button>
         </form>
       )}
       {rows.map((r) => (
@@ -501,6 +561,7 @@ function Adapters({ rows, me, run }) {
           </p>
           {me.role === "qa" && r.status === "staged" && (
             <button
+              className="primary"
               onClick={() =>
                 run(() => api("/adapters/" + r.id + "/release", "POST", {}))
               }
@@ -514,26 +575,329 @@ function Adapters({ rows, me, run }) {
     </>
   );
 }
+
+const PRESETS = {
+  malicious: {
+    code: "def adapt(row):\n    import os\n    os.system('cat /etc/passwd')\n    return {'number': row['bill_no']}",
+    sql: "DELETE FROM vendor WHERE 1=1",
+    aliases: { bill_no: "number" },
+  },
+  sql: {
+    code: "def adapt(row):\n    return {'number': row['bill_no']}",
+    sql: "DROP TABLE ap.queue;",
+    aliases: { bill_no: "number" },
+  },
+  clean: {
+    code: "def adapt(row):\n    return {'number': row['bill_no']}",
+    sql: "SELECT name FROM vendor WHERE tenant = :tenant AND gstin = :gstin",
+    aliases: { bill_no: "number" },
+  },
+};
+
+function SecurityView({ specs }) {
+  const [code, setCode] = useState(PRESETS.malicious.code);
+  const [sql, setSql] = useState(PRESETS.malicious.sql);
+  const [aliases, setAliases] = useState(PRESETS.malicious.aliases);
+  const [auditRes, setAuditRes] = useState(null);
+  const [error, setError] = useState("");
+
+  async function runAudit(e) {
+    e.preventDefault();
+    setError("");
+    try {
+      const res = await api("/security/audit", "POST", { code, sql, aliases });
+      setAuditRes(res);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  return (
+    <>
+      <section className="panel">
+        <h3>Three-Stage Zero-Trust Guardrail Architecture</h3>
+        <p className="muted">
+          Every autonomous code proposal and database query passes through three
+          deterministic security gates before touching live enterprise data.
+        </p>
+        {specs && (
+          <div className="stage-grid">
+            {specs.stages.map((s) => (
+              <div className="stage-card" key={s.stage}>
+                <div className="row">
+                  <strong>
+                    Stage {s.stage}: {s.name}
+                  </strong>
+                  <Badge stage={s.status} />
+                </div>
+                <ul>
+                  {s.rules.map((r, i) => (
+                    <li key={i}>{r}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="panel">
+        <h3>Live Interceptor &amp; AST Firewall Playground</h3>
+        <p className="muted">
+          Test arbitrary generated Python or SQL against Stage 1 AST &amp; SQL
+          Struct Verification (Prompt B Auditor):
+        </p>
+        <div className="actions">
+          <button
+            type="button"
+            onClick={() => {
+              setCode(PRESETS.malicious.code);
+              setSql(PRESETS.malicious.sql);
+              setAliases(PRESETS.malicious.aliases);
+            }}
+          >
+            Preset: Malicious OS System Call
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCode(PRESETS.sql.code);
+              setSql(PRESETS.sql.sql);
+              setAliases(PRESETS.sql.aliases);
+            }}
+          >
+            Preset: Unauthorized SQL Modification
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCode(PRESETS.clean.code);
+              setSql(PRESETS.clean.sql);
+              setAliases(PRESETS.clean.aliases);
+            }}
+          >
+            Preset: Approved Clean Projection
+          </button>
+        </div>
+
+        <form onSubmit={runAudit}>
+          <div className="detail-grid">
+            <label>
+              Python Adapter Code
+              <textarea
+                className="code-editor"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                required
+              />
+            </label>
+            <label>
+              Database Query (SQL)
+              <textarea
+                className="code-editor"
+                value={sql}
+                onChange={(e) => setSql(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="actions">
+            <button className="primary">
+              Execute Guardrail Interceptor Analysis
+            </button>
+          </div>
+        </form>
+
+        {error && <p className="notice">{error}</p>}
+
+        {auditRes && (
+          <div className="stage-card">
+            <div className="row">
+              <strong>
+                Interceptor Verdict · Risk Score:{" "}
+                {auditRes.ast_audit.risk_score}
+              </strong>
+              <Badge stage={auditRes.status} />
+            </div>
+            <pre>{JSON.stringify(auditRes, null, 2)}</pre>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+function AgentsView({ me }) {
+  const [intent, setIntent] = useState(
+    "Process GST invoice from Deccan Components, 3-way match against PO-410 & GR-230, and queue payment under ₹5,00,000 policy",
+  );
+  const [plan, setPlan] = useState(null);
+  const [maint, setMaint] = useState(null);
+  const [error, setError] = useState("");
+
+  async function runOrchestrator(e) {
+    e.preventDefault();
+    setError("");
+    try {
+      setPlan(await api("/orchestrate", "POST", { user_intent: intent }));
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function triggerMaintenance() {
+    setError("");
+    try {
+      setMaint(await api("/maintenance/run", "POST", {}));
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+
+  return (
+    <>
+      <section className="panel">
+        <h3>Prompt A · Hierarchical Orchestrator &amp; LangGraph Swarm</h3>
+        <p className="muted">
+          Deconstructs raw business intent into atomic worker pod tasks across{" "}
+          <code>Ingestion_Pod</code>, <code>Validation_Pod</code>,{" "}
+          <code>Database_Pod</code>, <code>API_Synthesis_Pod</code>, and{" "}
+          <code>Guardrail_Verification_System</code>.
+        </p>
+        <div className="actions">
+          <button
+            type="button"
+            onClick={() =>
+              setIntent(
+                "Process GST invoice, 3-way match against PO & GRN, and queue payment",
+              )
+            }
+          >
+            Intent: 3-Way Invoice Match
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setIntent("Synthesize new supplier bill_no adapter safely")
+            }
+          >
+            Intent: Auto-Code Adapter
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setIntent("Run telemetrist self-healing recovery on stalled jobs")
+            }
+          >
+            Intent: Telemetrist Self-Heal
+          </button>
+        </div>
+        <form onSubmit={runOrchestrator} className="inline-form">
+          <label style={{ flex: 1 }}>
+            Business Intent
+            <input
+              value={intent}
+              onChange={(e) => setIntent(e.target.value)}
+              minLength="2"
+              maxLength="500"
+              required
+            />
+          </label>
+          <button className="primary">Dispatch Agent Swarm</button>
+        </form>
+        {plan && (
+          <pre className="code-block">{JSON.stringify(plan, null, 2)}</pre>
+        )}
+      </section>
+
+      <section className="panel">
+        <div className="row">
+          <div>
+            <h3>Telemetrist &amp; Self-Healing Recovery Agent</h3>
+            <p className="muted">
+              Resumes stalled LangGraph checkpoints and stages auto-coded
+              supplier adapters from repeated clerk corrections.
+            </p>
+          </div>
+          {["clerk", "qa"].includes(me.role) && (
+            <button
+              type="button"
+              className="secondary-accent"
+              onClick={triggerMaintenance}
+            >
+              Run Telemetrist Cycle Now
+            </button>
+          )}
+        </div>
+        {maint && <pre>{JSON.stringify(maint, null, 2)}</pre>}
+      </section>
+
+      {error && <p className="notice">{error}</p>}
+
+      <section className="panel">
+        <h3>External Builder APIs (OpenAPI 3.1)</h3>
+        <p className="muted">
+          Third-party ERPs and autonomous agents can integrate directly over
+          REST using Bearer tokens.
+        </p>
+        <div className="actions">
+          <a href="/docs" target="_blank" rel="noreferrer">
+            <button type="button" className="primary">
+              Open Interactive Swagger (/docs)
+            </button>
+          </a>
+          <a href="/openapi.json" target="_blank" rel="noreferrer">
+            <button type="button">Raw OpenAPI Schema (/openapi.json)</button>
+          </a>
+          <a href="/health" target="_blank" rel="noreferrer">
+            <button type="button">Readiness Probe (/health)</button>
+          </a>
+        </div>
+        <pre className="code-block">
+          {`curl -X POST "${origin}/api/orchestrate" \\
+  -H "Authorization: Bearer <ACCESS_KEY>" \\
+  -H "Content-Type: application/json" \\
+  -d '{"user_intent": "Match invoice DC-1042 and enforce GST guardrails"}'`}
+        </pre>
+      </section>
+    </>
+  );
+}
+
 function Workspace({ me, logout }) {
   const [selected, select] = useState([]);
-  const [tab, nav] = useState("invoices"),
-    [filter, filterBy] = useState("all"),
-    [rows, setRows] = useState([]),
-    [ops, metrics] = useState(null),
-    [doc, detail] = useState(null),
-    [q, query] = useState(""),
-    [err, fail] = useState(""),
-    [busy, wait] = useState(false);
+  const [tab, nav] = useState("invoices");
+  const [filter, filterBy] = useState("all");
+  const [rows, setRows] = useState([]);
+  const [ops, metrics] = useState(null);
+  const [specs, setSpecs] = useState(null);
+  const [doc, detail] = useState(null);
+  const [q, query] = useState("");
+  const [err, fail] = useState("");
+  const [busy, wait] = useState(false);
+
   async function load(name, search) {
-    let path = {
+    if (name === "operations") {
+      metrics(await api("/operations"));
+      return;
+    }
+    if (name === "security") {
+      setSpecs(await api("/security/specs"));
+      return;
+    }
+    if (name === "agents") {
+      return;
+    }
+    const path = {
       invoices: "/workflows",
       queue: "/queue",
       adapters: "/adapters",
       context: "/context?q=" + encodeURIComponent(search || ""),
     }[name];
-    if (name === "operations") metrics(await api("/operations"));
-    else setRows(await api(path));
+    if (path) setRows(await api(path));
   }
+
   async function show(name, search) {
     select([]);
     fail("");
@@ -546,6 +910,7 @@ function Workspace({ me, logout }) {
       fail(e.message);
     }
   }
+
   async function inspect(id) {
     try {
       fail("");
@@ -554,11 +919,13 @@ function Workspace({ me, logout }) {
       fail(e.message);
     }
   }
+
   useEffect(() => {
     const id = new URLSearchParams(location.search).get("workflow");
     if (id) inspect(id);
     else show("invoices");
   }, []);
+
   async function run(fn, id) {
     if (busy) return false;
     wait(true);
@@ -575,6 +942,20 @@ function Workspace({ me, logout }) {
       wait(false);
     }
   }
+
+  async function ingestSample() {
+    await run(async () => {
+      const resp = await fetch("/api/sample-invoice", {
+        credentials: "same-origin",
+      });
+      if (!resp.ok) throw Error("Could not generate sample invoice");
+      const blob = await resp.blob();
+      const data = new FormData();
+      data.append("file", blob, "supplier-invoice.pdf");
+      return api("/workflows", "POST", data);
+    });
+  }
+
   const subset =
     tab === "invoices"
       ? rows.filter(
@@ -590,10 +971,12 @@ function Workspace({ me, logout }) {
               ].includes(r.stage)),
         )
       : rows;
+
   const go = (name) => {
     filterBy("all");
     show(name);
   };
+
   return (
     <div className="shell">
       <aside>
@@ -642,13 +1025,13 @@ function Workspace({ me, logout }) {
           >
             <input
               aria-label="Search workspace"
-              placeholder="Search invoices or ask for approvals…"
+              placeholder="Ask Oracle natural language (e.g., 'show security', 'pending approvals', 'show agents')…"
               value={q}
               required
               maxLength="200"
               onChange={(e) => query(e.target.value)}
             />
-            <button>Search</button>
+            <button className="primary">Search</button>
           </form>
           {err && (
             <p className="notice" role="alert">
@@ -674,22 +1057,31 @@ function Workspace({ me, logout }) {
                     <h1>{sections[tab]}</h1>
                   </div>
                   {tab === "invoices" && me.role === "clerk" && (
-                    <label className="primary upload">
-                      Upload invoice
-                      <input
-                        type="file"
-                        accept=".pdf,.jpeg,.jpg,.png"
-                        onChange={(e) => {
-                          const file = e.target.files[0];
-                          if (file) {
-                            const data = new FormData();
-                            data.append("file", file);
-                            run(() => api("/workflows", "POST", data));
-                            e.target.value = "";
-                          }
-                        }}
-                      />
-                    </label>
+                    <div className="actions">
+                      <button
+                        type="button"
+                        className="secondary-accent"
+                        onClick={ingestSample}
+                      >
+                        Run sample invoice
+                      </button>
+                      <label className="primary upload">
+                        Upload invoice
+                        <input
+                          type="file"
+                          accept=".pdf,.jpeg,.jpg,.png"
+                          onChange={(e) => {
+                            const file = e.target.files[0];
+                            if (file) {
+                              const data = new FormData();
+                              data.append("file", file);
+                              run(() => api("/workflows", "POST", data));
+                              e.target.value = "";
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
                   )}
                 </div>
                 {tab === "invoices" && (
@@ -846,7 +1238,7 @@ function Workspace({ me, logout }) {
                       <h3>Worker latency</h3>
                       {ops.timings.map((t) => (
                         <p key={t.pod}>
-                          {t.pod} ? p95 {t.p95_ms} ms ? {t.runs} runs
+                          {t.pod} · p95 {t.p95_ms} ms · {t.runs} runs
                         </p>
                       ))}
                       <h3>Workflow status</h3>
@@ -861,6 +1253,8 @@ function Workspace({ me, logout }) {
                 {tab === "adapters" && (
                   <Adapters rows={rows} me={me} run={run} />
                 )}
+                {tab === "security" && <SecurityView specs={specs} />}
+                {tab === "agents" && <AgentsView me={me} />}
               </>
             )}
           </fieldset>
@@ -870,9 +1264,11 @@ function Workspace({ me, logout }) {
     </div>
   );
 }
+
 function App() {
-  const [me, who] = useState(null),
-    [ready, setReady] = useState(false);
+  const [me, who] = useState(null);
+  const [ready, setReady] = useState(false);
+
   async function load() {
     try {
       who(await api("/me"));
@@ -882,10 +1278,13 @@ function App() {
       setReady(true);
     }
   }
+
   useEffect(() => {
     load();
   }, []);
+
   if (!ready) return null;
+
   return me ? (
     <Workspace
       me={me}
@@ -898,4 +1297,5 @@ function App() {
     <SignIn done={load} />
   );
 }
+
 createRoot(document.getElementById("root")).render(<App />);

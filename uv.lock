@@ -567,21 +567,21 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "langgraph" },
+    { name = "pgserver" },
     { name = "pillow" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pypdf" },
     { name = "pypdfium2" },
     { name = "python-multipart" },
     { name = "rapidocr-onnxruntime" },
+    { name = "reportlab" },
     { name = "sqlglot" },
     { name = "uvicorn" },
 ]
 
 [package.dev-dependencies]
 dev = [
-    { name = "pgserver" },
     { name = "pytest" },
-    { name = "reportlab" },
 ]
 
 [package.metadata]
@@ -591,22 +591,20 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },
     { name = "langgraph", specifier = ">=1,<2" },
+    { name = "pgserver", specifier = "==0.1.4" },
     { name = "pillow", specifier = ">=11" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
     { name = "pypdf", specifier = ">=6,<8" },
     { name = "pypdfium2", specifier = ">=5.15.2" },
     { name = "python-multipart", specifier = ">=0.0.20" },
     { name = "rapidocr-onnxruntime", specifier = ">=1.4.4" },
+    { name = "reportlab", specifier = ">=4" },
     { name = "sqlglot", specifier = ">=26" },
     { name = "uvicorn", specifier = ">=0.30,<1" },
 ]
 
 [package.metadata.requires-dev]
-dev = [
-    { name = "pgserver", specifier = "==0.1.4" },
-    { name = "pytest", specifier = ">=8" },
-    { name = "reportlab", specifier = ">=4" },
-]
+dev = [{ name = "pytest", specifier = ">=8" }]
 
 [[package]]
 name = "orjson"

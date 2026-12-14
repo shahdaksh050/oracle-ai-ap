@@ -7,10 +7,9 @@
 
 ## Project Contributors & Submission Info
 
-- **Primary Builder:** Daksh (Candidate / Applicant)
-- **Cobuilder:** *(Optional Co-Applicant)*
-- **Target Remote:** WildCatter GitHub Repository
-- **Evaluation Deployment:** Live Demo Ready via Render / Docker Compose / Native Desktop App
+- **Builder:** Daksh (Solo Candidate / Applicant)
+- **GitHub Repository:** `shahdaksh050/oracle-ai-ap`
+- **Evaluation Deployment:** Live Demo Ready via Render / Docker Compose / Native Desktop App & PWA
 
 ---
 
@@ -120,11 +119,18 @@ chmod +x run.sh
 ```
 
 ### Option E: 1-Click Live Cloud Demo on Render
-The repository includes a ready-to-deploy [render.yaml](render.yaml) blueprint:
-1. Push this repository to GitHub.
+The repository includes a self-bootstrapping [render.yaml](render.yaml) blueprint and [Dockerfile](Dockerfile) (`ap.bootstrap`):
+1. Push this repository to GitHub (or WildCatter's GitHub).
 2. Sign in to **[Render.com](https://render.com)**.
 3. Click **New +** → **Blueprint** → Select your GitHub repository.
-4. Render automatically provisions the Docker container and launches your public live demo URL (e.g., `https://oracle-ai-ap.onrender.com`).
+4. On container boot, `python -m ap.bootstrap` automatically runs all 6 SQL migrations, seeds the synthetic `saffron` & `indigo` pilot tenants, generates demo credentials, and exposes the live workspace & Swagger APIs (e.g., `https://oracle-ai-ap-platform.onrender.com`).
+   *Note: Works standalone with embedded PostgreSQL + `pgvector`, or attach an external Postgres via `DATABASE_URL` / `AP_ADMIN_DSN`.*
+
+### Option F: Google Play Store Testing (PWA + Trusted Web Activity)
+The frontend ships a valid Web App Manifest ([manifest.json](web/public/manifest.json)), PNG launcher icons (`192x192`, `512x512`), offline shell Service Worker ([sw.js](web/public/sw.js)), `/.well-known/assetlinks.json`, a preconfigured [twa-manifest.json](twa-manifest.json), and an automated GitHub Actions builder ([android-twa.yml](.github/workflows/android-twa.yml)):
+1. Deploy your Render service to obtain your HTTPS URL (e.g., `https://oracle-ai-ap-platform.onrender.com`).
+2. Run the **"Build Android TWA Bundle"** workflow in GitHub Actions (passing your live Render URL) to download `app-release-bundle.aab`, `app-release-signed.apk`, and `sha256-fingerprint.txt`—or run `bubblewrap update && bubblewrap build` locally with JDK 17 + Android SDK.
+3. Upload `app-release-bundle.aab` to **Google Play Console → Internal Testing**, and set `ANDROID_PACKAGE_NAME` (`com.oracleai.apworkspace`) and `ANDROID_SHA256_FINGERPRINT` in Render environment variables so `/.well-known/assetlinks.json` verifies Digital Asset Links automatically.
 
 ---
 
@@ -145,7 +151,11 @@ The platform is designed API-first. Any external autonomous agent, ERP system, o
 | `/api/workflows/{id}/approve` | `POST` | Authorize and commit an invoice to the internal payment queue |
 | `/api/queue` | `GET` | Fetch authorized payment queue ledger |
 | `/api/view?q={query}` | `GET` | Natural Language dynamic JIT view routing for external chatbots |
+| `/api/orchestrate` | `POST` | Prompt A Orchestrator: decompose business intent into atomic Worker Pod steps |
+| `/api/security/specs` | `GET` | Fetch 3-Stage Zero-Trust Guardrail architecture & thresholds |
 | `/api/security/audit` | `POST` | Programmatically audit arbitrary Python / SQL against the 3-Stage AST Firewall |
+| `/api/maintenance/run` | `POST` | Trigger Telemetrist anomaly scan & stalled workflow checkpoint recovery |
+| `/health` | `GET` | Unauthenticated readiness probe verifying database connectivity |
 
 ### Integration Code Snippet (Python Example)
 
@@ -182,6 +192,8 @@ Open **[http://127.0.0.1:8765](http://127.0.0.1:8765)** in your browser or deskt
 
 ### Pre-Configured Demo Accounts (`.runtime/demo-keys.json`)
 
+In `synthetic` demo mode (local or Render live demo), the sign-in screen automatically provides **1-Click Synthetic Pilot Quick Sign-In** buttons for all Saffron roles, or you can paste keys from `.runtime/demo-keys.json`:
+
 | Role | Username | Access Key | Permissions |
 | :--- | :--- | :--- | :--- |
 | **AP Clerk** | `saffron-clerk` | `Mx_-YEv-3sSdg9bGM1ej-6jiBVAuTFQJmCYjSS-gA2M` | Ingest invoices, edit corrections, submit proposals |
@@ -194,8 +206,8 @@ Open **[http://127.0.0.1:8765](http://127.0.0.1:8765)** in your browser or deskt
 ### Step-by-Step Test Scenarios
 
 #### Scenario 1: Invoice Ingestion & 3-Way Matching
-1. Sign in as **`saffron-clerk`**.
-2. Upload `.runtime/supplier-invoice.pdf` (or any PNG/JPEG scan).
+1. Sign in as **`saffron-clerk`** (via Quick Sign-In or `.runtime/demo-keys.json`).
+2. Click **"Run sample invoice"** (or upload `.runtime/supplier-invoice.pdf` / any PNG/JPEG scan).
 3. Line items are automatically matched against **PO-410** and warehouse receipt **GR-230**.
 4. Click any extracted field link (e.g., `p.1`) to inspect source document coordinates.
 5. Click **"Submit for approval"** (transitions state from `ready` → `pending`).
@@ -208,7 +220,7 @@ Open **[http://127.0.0.1:8765](http://127.0.0.1:8765)** in your browser or deskt
 5. *Executive Escalation Test:* Any batch or invoice exceeding ₹5,00,000 automatically freezes finance autonomy and requires **`saffron-executive`** credentials to approve.
 
 #### Scenario 3: The 3-Stage Security Interceptor & AST Firewall
-The 3-stage security architecture can be tested via Swagger UI at **`/docs#/default/security_audit_api_security_audit_post`** or automated tests (`tests/test_sandbox.py`):
+Test directly in the **"Security interceptor"** tab (or via Swagger UI at **`/docs`** / automated tests in `tests/test_sandbox.py` & `tests/test_api_agents.py`):
 1. **Malicious OS Call Audit:** Send `POST /api/security/audit` with payload `{"code": "def adapt(row):\n    import os\n    os.system('cat /etc/passwd')\n    return {'number': row['bill_no']}"}`
    * *Result:* **Stage 1 AST Firewall rejects it immediately** with `Risk Score: 1.0` and flags `Adapter exceeds the approved projection grammar`.
 2. **Unauthorized SQL Modification Audit:** Send `POST /api/security/audit` with payload `{"sql": "DELETE FROM vendor WHERE 1=1"}`
@@ -216,11 +228,13 @@ The 3-stage security architecture can be tested via Swagger UI at **`/docs#/defa
 3. **Approved Clean Projection Audit:** Send clean Python adapter projection with valid `aliases`.
    * *Result:* **Approved** with `Risk Score: 0.0`.
 
-#### Scenario 4: Natural Language Workspace Querying (JIT UI)
+#### Scenario 4: Natural Language Workspace Querying (JIT UI) & Prompt A Orchestrator
 1. In the top search bar, type plain English queries:
    * `"show pending approvals"` → automatically navigates and filters the inbox to awaiting approvals.
+   * `"show security"` → opens the 3-Stage Security Interceptor & AST Firewall Playground.
+   * `"show agents"` → opens the Prompt A Orchestrator, Telemetrist trigger, and External Builder API Hub.
    * `"show telemetry"` → routes to the Operations p95 latency monitor.
-2. The dynamic router resolves queries to structured view specifications (`GET /api/view?q=...`) with zero hardcoded routing tables.
+2. Or visit the **"AI Agents & API"** tab to dispatch raw business intents via `POST /api/orchestrate` and inspect the atomic LangGraph Worker Pod execution plan.
 
 #### Scenario 5 (Optional): Live Vision AI with Gemini / OpenAI
 * Set your API key in your environment before starting:
@@ -262,7 +276,7 @@ receipt,,,PO-410,BR-20,,,,,GR-230,8000
 Run the comprehensive test suite and code quality checks locally:
 
 ```powershell
-# Run all 27 unit, integration, and security edge tests
+# Run all unit, integration, and security edge tests (33 tests)
 uv run python -m pytest -q
 
 # Run strict code quality & formatting checks
@@ -275,9 +289,9 @@ npm.cmd run build --prefix web
 uv run python -m ap.admin reconcile
 ```
 
-- **Pytest Suite:** 26 passed, 1 skipped *(conditional Linux gVisor runner)* in ~30s.
-- **Ruff Linter & Formatter:** 0 errors across 22 Python files.
-- **Vite Production Build:** 0 warnings, optimized static chunks in 1.5s.
+- **Pytest Suite:** 32 passed, 1 skipped *(conditional Linux gVisor runner)* in ~57s.
+- **Ruff Linter & Formatter:** 0 errors across 24 Python files.
+- **Vite Production Build:** 0 warnings, optimized static chunks + PWA assets.
 - **Ledger Reconciliation:** Matches cumulative finance ledger (`{"entries": 2, "amount": "2360.00"}`).
 
 ---

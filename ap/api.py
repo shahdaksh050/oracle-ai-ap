@@ -1,8 +1,14 @@
+import io
+import json
 import logging
-from typing import Annotated, Literal
+import os
+import uuid
+from pathlib import Path
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import httpx
+import psycopg
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import (
     Depends,
@@ -14,21 +20,42 @@ from fastapi import (
     Response,
     UploadFile,
 )
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from pydantic import Field
+from pydantic import Field, ValidationError
 
-from . import adapters, batches, workflows
+from . import adapters, batches, documents, maintenance, sample, workflows
 from .db import ROOT, Actor, authenticate, settings, transaction, workflow
-from .documents import (
-    LIMIT,
-    context_vector,
-    model_json,
-    read_object,
-    resolve_model_config,
-)
+from .documents import LIMIT, context_vector, read_object
 from .policy import CAP, POLICY, RULES, Invoice, Strict
 
-app = FastAPI(title="Enterprise Oracle · Accounts Payable", version="0.1.0")
+app = FastAPI(
+    title="Enterprise Oracle · Accounts Payable",
+    version="0.2.0",
+    description=(
+        "100% AI-Native Enterprise Accounts Payable Suite with LangGraph multi-agent orchestration, "
+        "RapidOCR + Vision AI extraction, 3-way PO/GRN matching, GST compliance, and 3-Stage Zero-Trust Guardrails. "
+        "OpenAPI 3.1 endpoints enable external autonomous agents and ERPs to build on top of this platform."
+    ),
+)
+
+_cors_raw = os.environ.get("AP_CORS_ORIGINS", "").strip()
+if _cors_raw:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[o.strip() for o in _cors_raw.split(",") if o.strip()],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+else:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 
 class SignIn(Strict):
@@ -57,6 +84,29 @@ class SecurityAuditInput(Strict):
     code: str = Field(min_length=1, max_length=10000)
     sql: str | None = Field(default=None, max_length=5000)
     aliases: dict[str, str] = Field(default_factory=dict)
+
+
+class OrchestrateInput(Strict):
+    user_intent: str = Field(min_length=2, max_length=500)
+    context_data: dict[str, Any] = Field(default_factory=dict)
+
+
+class OrchestratorStep(Strict):
+    step_sequence: int = Field(ge=1)
+    target_pod: Literal[
+        "Ingestion_Pod",
+        "Validation_Pod",
+        "Database_Pod",
+        "API_Synthesis_Pod",
+        "Guardrail_Verification_System",
+    ]
+    action: str = Field(min_length=2, max_length=120)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class ExecutionGraph(Strict):
+    workflow_id: str = Field(min_length=2, max_length=64)
+    steps: list[OrchestratorStep] = Field(min_length=1, max_length=10)
 
 
 @app.middleware("http")
@@ -90,6 +140,66 @@ def identity(request: Request):
 
 
 User = Annotated[Actor, Depends(identity)]
+
+
+@app.get("/health")
+def health():
+    try:
+        cfg = settings()
+        with psycopg.connect(cfg["dsn"], connect_timeout=3) as db:
+            db.execute("SELECT 1").fetchone()
+    except Exception as exc:
+        raise HTTPException(
+            503, f"Database unavailable ({type(exc).__name__})"
+        ) from exc
+    return {
+        "status": "ok",
+        "service": "oracle-ai-ap",
+        "policy": POLICY,
+        "environment": cfg.get("environment", "unknown"),
+        "database": "connected",
+    }
+
+
+@app.get("/.well-known/assetlinks.json")
+def assetlinks():
+    package = os.environ.get("ANDROID_PACKAGE_NAME", "").strip()
+    fingerprint = os.environ.get("ANDROID_SHA256_FINGERPRINT", "").strip()
+    if not package or not fingerprint:
+        return []
+    return [
+        {
+            "relation": ["delegate_permission/common.handle_all_urls"],
+            "target": {
+                "namespace": "android_app",
+                "package_name": package,
+                "sha256_cert_fingerprints": [fingerprint],
+            },
+        }
+    ]
+
+
+@app.get("/api/demo-accounts")
+def demo_accounts():
+    cfg = settings()
+    if cfg.get("environment") != "synthetic":
+        raise HTTPException(404, "Demo accounts are disabled outside synthetic mode.")
+    cfg_path = Path(os.environ.get("AP_CONFIG", ROOT / ".runtime" / "app.json"))
+    keys_path = cfg_path.parent / "demo-keys.json"
+    if not keys_path.exists():
+        raise HTTPException(404, "Synthetic demo keys unavailable.")
+    keys = json.loads(keys_path.read_text(encoding="utf8"))
+    accounts = [
+        {
+            "user": acc["user"],
+            "tenant": acc["tenant"],
+            "role": acc["role"],
+            "token": keys[acc["user"]],
+        }
+        for acc in cfg.get("accounts", [])
+        if acc["user"] in keys
+    ]
+    return {"environment": "synthetic", "accounts": accounts}
 
 
 @app.post("/api/session")
@@ -242,16 +352,53 @@ def context(actor: User, q: str = Query(min_length=1, max_length=200)):
 
 
 class ViewChoice(Strict):
-    component: Literal["queue", "operations", "invoices", "security", "context"]
+    component: Literal[
+        "queue", "operations", "invoices", "security", "agents", "context"
+    ]
     filter: Literal["all", "approvals", "review"] = "all"
+
+
+def _view_choice_for_query(q: str) -> dict[str, Any]:
+    words = q.lower().split()
+    if any(
+        w in words
+        for w in ("security", "guardrail", "ast", "sandbox", "firewall", "interceptor")
+    ):
+        return {"component": "security"}
+    if any(
+        w in words
+        for w in (
+            "agent",
+            "agents",
+            "orchestrate",
+            "orchestrator",
+            "swarm",
+            "api",
+            "telemetrist",
+        )
+    ):
+        return {"component": "agents"}
+    if any(w in words for w in ("queue", "payments", "queued", "paid")):
+        return {"component": "queue"}
+    if any(
+        w in words for w in ("metrics", "telemetry", "health", "ops", "performance")
+    ):
+        return {"component": "operations"}
+    if any(
+        w in words for w in ("exceptions", "disputed", "review", "rejected", "flags")
+    ):
+        return {"component": "invoices", "filter": "review"}
+    if any(w in words for w in ("approvals", "pending", "awaiting")):
+        return {"component": "invoices", "filter": "approvals"}
+    return {"component": "context", "query": q}
 
 
 @app.get("/api/view")
 def view(actor: User, q: str = Query(max_length=200)):
-    if resolve_model_config():
+    if documents.resolve_model_config():
         try:
             spec = ViewChoice.model_validate(
-                model_json(
+                documents.model_json(
                     [
                         {
                             "role": "system",
@@ -267,25 +414,160 @@ def view(actor: User, q: str = Query(max_length=200)):
             logging.getLogger(__name__).info(
                 "View inference unavailable (%s)", type(exc).__name__
             )
-    words = q.lower().split()
-    if any(
-        w in words
-        for w in ("security", "guardrail", "ast", "sandbox", "firewall", "interceptor")
+    return _view_choice_for_query(q)
+
+
+def _deterministic_orchestration(
+    intent: str, context_data: dict[str, Any], actor: Actor
+) -> ExecutionGraph:
+    text = intent.lower()
+    wf_id = f"WF-{uuid.uuid4().hex[:8].upper()}"
+    if any(k in text for k in ("adapter", "parser", "synthesize", "format", "mapping")):
+        pods = [
+            ("API_Synthesis_Pod", "SYNTHESIZE_ADAPTER", {"intent": intent}),
+            (
+                "Guardrail_Verification_System",
+                "AUDIT_AST_AND_SANDBOX",
+                {"stage_gate": "3-stage-interceptor"},
+            ),
+        ]
+    elif any(
+        k in text for k in ("telemetry", "recover", "heal", "maintenance", "stalled")
     ):
-        return {"component": "security"}
-    if any(w in words for w in ("queue", "payments", "queued", "paid")):
-        return {"component": "queue"}
-    if any(
-        w in words for w in ("metrics", "telemetry", "health", "ops", "performance")
-    ):
-        return {"component": "operations"}
-    if any(
-        w in words for w in ("exceptions", "disputed", "review", "rejected", "flags")
-    ):
-        return {"component": "invoices", "filter": "review"}
-    if any(w in words for w in ("approvals", "pending", "awaiting")):
-        return {"component": "invoices", "filter": "approvals"}
-    return {"component": "context", "query": q}
+        pods = [
+            ("API_Synthesis_Pod", "ANALYZE_CORRECTION_PATTERNS", {"intent": intent}),
+            ("Database_Pod", "RECOVER_STALLED_WORKFLOWS", {"tenant": actor.tenant}),
+            (
+                "Guardrail_Verification_System",
+                "VERIFY_TENANT_ISOLATION",
+                {"rls_enforced": True},
+            ),
+        ]
+    else:
+        pods = [
+            (
+                "Ingestion_Pod",
+                "EXTRACT_MULTIMODAL_INVOICE",
+                {"context_keys": list(context_data.keys())},
+            ),
+            (
+                "Validation_Pod",
+                "EXECUTE_3WAY_MATCH_AND_GST",
+                {"policy": POLICY, "cap_inr": str(CAP)},
+            ),
+            (
+                "Database_Pod",
+                "COMMIT_VECTOR_RELATIONAL_STATE",
+                {"tenant": actor.tenant},
+            ),
+            (
+                "Guardrail_Verification_System",
+                "ENFORCE_AUTHORITY_AND_RLS_CAPS",
+                {"executive_cap_inr": str(CAP)},
+            ),
+        ]
+    steps = [
+        OrchestratorStep(
+            step_sequence=i,
+            target_pod=pod,
+            action=action,
+            payload=payload,
+        )
+        for i, (pod, action, payload) in enumerate(pods, 1)
+    ]
+    return ExecutionGraph(workflow_id=wf_id, steps=steps)
+
+
+@app.post("/api/orchestrate")
+def orchestrate(body: OrchestrateInput, actor: User):
+    """Prompt A: Hierarchical Orchestrator / Dispatcher Agent."""
+    mode = "deterministic"
+    graph = None
+    if documents.resolve_model_config():
+        try:
+            prompt = (
+                "SYSTEM INSTRUCTION: Orchestrator / Dispatcher Agent.\n"
+                "Decompose the business intent into atomic steps assigned strictly to valid Worker Pods: "
+                "[Ingestion_Pod, Validation_Pod, Database_Pod, API_Synthesis_Pod, Guardrail_Verification_System]. "
+                "Never assign a multi-step task to a single worker. If the intent implies financial movement, approval, "
+                "or tax configuration, the final step MUST target Guardrail_Verification_System.\n"
+                f"Tenant metadata: {json.dumps({'tenant_id': actor.tenant, 'user_role': actor.role})}\n"
+                f"User intent: {body.user_intent}\n"
+                f"Context data: {json.dumps(body.context_data)}\n"
+                "Return ONLY JSON matching: "
+                + json.dumps(ExecutionGraph.model_json_schema())
+            )
+            raw = documents.model_json([{"role": "user", "content": prompt}])
+            graph = ExecutionGraph.model_validate(raw)
+            financial = any(
+                k in body.user_intent.lower()
+                for k in (
+                    "invoice",
+                    "pay",
+                    "payment",
+                    "approve",
+                    "tax",
+                    "gst",
+                    "batch",
+                    "po",
+                    "grn",
+                )
+            )
+            if (
+                financial
+                and graph.steps[-1].target_pod != "Guardrail_Verification_System"
+            ):
+                graph.steps.append(
+                    OrchestratorStep(
+                        step_sequence=len(graph.steps) + 1,
+                        target_pod="Guardrail_Verification_System",
+                        action="ENFORCE_FINANCIAL_AND_TAX_GUARDRAILS",
+                        payload={"executive_cap_inr": str(CAP)},
+                    )
+                )
+            mode = "llm"
+        except (
+            httpx.HTTPError,
+            ValidationError,
+            ValueError,
+            KeyError,
+            IndexError,
+            TypeError,
+        ) as exc:
+            logging.getLogger(__name__).info(
+                "LLM orchestrator unavailable, falling back (%s)", type(exc).__name__
+            )
+    if graph is None:
+        graph = _deterministic_orchestration(body.user_intent, body.context_data, actor)
+    return {
+        **graph.model_dump(),
+        "mode": mode,
+        "tenant_metadata": {"tenant_id": actor.tenant, "user_role": actor.role},
+        "suggested_view": _view_choice_for_query(body.user_intent),
+    }
+
+
+@app.post("/api/maintenance/run")
+def run_maintenance(actor: User):
+    """Trigger a single Telemetrist & Workflow Recovery cycle for the active tenant."""
+    actor.require("clerk", "qa")
+    return {
+        "tenant": actor.tenant,
+        "recovery": maintenance.recover(actor.tenant),
+        "optimization": maintenance.optimize(actor.tenant),
+    }
+
+
+@app.get("/api/sample-invoice")
+def sample_invoice(actor: User):
+    """Return a synthetic sample tax invoice PDF for live evaluation."""
+    buf = io.BytesIO()
+    sample.write_sample(buf, sample.fields(f"DEMO-{uuid.uuid4().hex[:4].upper()}"))
+    return Response(
+        buf.getvalue(),
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="supplier-invoice.pdf"'},
+    )
 
 
 @app.get("/api/security/specs")

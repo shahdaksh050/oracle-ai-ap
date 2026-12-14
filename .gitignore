@@ -9,3 +9,6 @@ dist/
 .playwright-cli/
 output/
 .env
+pitch_deck_script.txt
+*.keystore
+*.jks

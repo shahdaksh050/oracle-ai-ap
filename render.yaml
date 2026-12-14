@@ -10,4 +10,12 @@ services:
         value: 8765
       - key: AP_CONFIG
         value: /app/.runtime/app.json
-    healthCheckPath: /openapi.json
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: ANDROID_PACKAGE_NAME
+        sync: false
+      - key: ANDROID_SHA256_FINGERPRINT
+        sync: false
+    healthCheckPath: /health

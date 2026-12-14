@@ -1,16 +1,27 @@
 {
+  "id": "/",
   "name": "Enterprise Oracle · AI-Native Accounts Payable",
   "short_name": "Oracle AP",
-  "description": "AI-Native Accounts Payable Automation Platform",
+  "description": "AI-Native Enterprise Accounts Payable Automation Platform with LangGraph Swarms & Zero-Trust Guardrails",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#172f2c",
+  "orientation": "any",
+  "background_color": "#0b1322",
+  "theme_color": "#0b1322",
+  "categories": ["business", "finance", "productivity"],
   "icons": [
     {
-      "src": "/favicon.ico",
-      "sizes": "64x64 32x32 24x24 16x16",
-      "type": "image/x-icon"
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
     }
   ]
 }
