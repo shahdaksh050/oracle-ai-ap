@@ -14,6 +14,20 @@ const labels = {
   executive: "Executive approval",
   queued: "Queued",
   dismissed: "Dismissed",
+  enforced: "Active",
+  configured: "Configured",
+  approved: "Approved",
+  rejected: "Rejected",
+  staged: "Staged",
+  released: "Released",
+  blocked: "Blocked (Sandbox)",
+};
+
+const roleDescriptions = {
+  clerk: "Intake, OCR & 3-way review",
+  finance: "Approve invoices ≤ ₹5,00,000",
+  executive: "Authorize invoices > ₹5,00,000",
+  qa: "Release verified adapters",
 };
 
 const sections = {
@@ -23,7 +37,7 @@ const sections = {
   adapters: "Supplier adapters",
   security: "Security interceptor",
   agents: "AI Agents & API",
-  context: "JIT Search & Insights",
+  context: "Search results",
 };
 
 const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
@@ -76,7 +90,7 @@ async function api(path, method = "GET", body) {
       typeof d === "string"
         ? d
         : Array.isArray(d)
-          ? d.map((x) => x.loc.slice(1).join(".") + " " + x.msg).join(" · ")
+          ? d.map((x) => x.loc.slice(1).join(".") + " " + x.msg).join(", ")
           : "Request failed (" + r.status + ")",
     );
   }
@@ -90,18 +104,15 @@ function Brand() {
         O
       </span>
       <span>
-        Oracle <small>AI SUITE</small>
+        Oracle <small>AI-Native AP</small>
       </span>
     </div>
   );
 }
 
 function Badge({ stage }) {
-  return (
-    <span className={"badge " + String(stage).toLowerCase()}>
-      {labels[stage] || stage}
-    </span>
-  );
+  const key = String(stage).toLowerCase();
+  return <span className={"badge " + key}>{labels[key] || stage}</span>;
 }
 
 function SignIn({ done }) {
@@ -130,9 +141,11 @@ function SignIn({ done }) {
     <main className="login">
       <Brand />
       <div className="login-card">
-        <p className="kicker">ACCOUNTS PAYABLE</p>
-        <h1>Workspace sign-in</h1>
-        <p>Enter your assigned access key to open your finance workspace.</p>
+        <p className="crumb">Accounts Payable Workspace</p>
+        <h1>Sign in</h1>
+        <p className="muted">
+          Enter your workspace access key or use a synthetic pilot role below.
+        </p>
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -152,26 +165,27 @@ function SignIn({ done }) {
           <button className="primary">Sign in</button>
         </form>
         {error && (
-          <p className="notice" role="alert">
-            {error}
-          </p>
+          <div className="verdict risk" role="alert">
+            <p className="verdict-title">Authentication failed</p>
+            <p>{error}</p>
+          </div>
         )}
         {demo.length > 0 && (
           <div className="demo-box">
             <div className="row">
-              <p className="kicker" style={{ margin: 0 }}>
-                SYNTHETIC PILOT QUICK SIGN-IN
-              </p>
+              <strong style={{ fontSize: "var(--text-sm)" }}>
+                Synthetic Pilot Quick Sign-In
+              </strong>
               <div className="actions" style={{ margin: 0 }}>
                 {["saffron", "indigo"].map((t) => (
                   <button
                     key={t}
                     type="button"
-                    className={tenant === t ? "primary" : ""}
-                    style={{ padding: "4px 10px", fontSize: "11px" }}
+                    className={tenant === t ? "primary" : "subtle"}
+                    style={{ minHeight: 32, padding: "4px 10px" }}
                     onClick={() => setTenant(t)}
                   >
-                    {t}
+                    {t === "saffron" ? "Saffron" : "Indigo"}
                   </button>
                 ))}
               </div>
@@ -187,7 +201,7 @@ function SignIn({ done }) {
                     onClick={() => signInWithToken(acc.token)}
                   >
                     <strong>{acc.user}</strong>
-                    <span>{acc.role} workspace</span>
+                    <span>{roleDescriptions[acc.role] || acc.role}</span>
                   </button>
                 ))}
             </div>
@@ -266,33 +280,37 @@ function Correction({ doc, onSave, cancel }) {
           )}
         </fieldset>
       ))}
-      <button
-        type="button"
-        onClick={() => field("lines", [...f.lines, emptyLine()])}
-      >
-        Add line
-      </button>
-      <label>
-        Evidence page
-        <input
-          type="number"
-          min="1"
-          max="12"
-          required
-          value={page}
-          onChange={(e) => at(e.target.value)}
-        />
-      </label>
-      <label>
-        Review reason
-        <input
-          required
-          minLength="3"
-          maxLength="500"
-          value={reason}
-          onChange={(e) => why(e.target.value)}
-        />
-      </label>
+      <div className="actions">
+        <button
+          type="button"
+          onClick={() => field("lines", [...f.lines, emptyLine()])}
+        >
+          Add line
+        </button>
+      </div>
+      <div className="detail-grid">
+        <label>
+          Evidence page
+          <input
+            type="number"
+            min="1"
+            max="12"
+            required
+            value={page}
+            onChange={(e) => at(e.target.value)}
+          />
+        </label>
+        <label>
+          Review reason
+          <input
+            required
+            minLength="3"
+            maxLength="500"
+            value={reason}
+            onChange={(e) => why(e.target.value)}
+          />
+        </label>
+      </div>
       <div className="actions">
         <button className="primary">Save review</button>
         <button type="button" onClick={cancel}>
@@ -301,6 +319,48 @@ function Correction({ doc, onSave, cancel }) {
       </div>
     </form>
   );
+}
+
+function workflowVerdict(doc) {
+  if (doc.issues.length > 0) {
+    return {
+      tone: "caution",
+      title: `Needs review (${doc.issues.length} policy ${doc.issues.length === 1 ? "check" : "checks"})`,
+      detail: doc.issues,
+    };
+  }
+  if (doc.stage === "executive" || doc.stage === "batch_executive") {
+    return {
+      tone: "caution",
+      title: "Executive approval required (exceeds ₹5,00,000 cap)",
+      detail: [
+        "3-way PO, GRN, and GST arithmetic passed. Stage 3 Rule Matrix escalated authorization to an Executive account.",
+      ],
+    };
+  }
+  if (doc.stage === "queued") {
+    return {
+      tone: "positive",
+      title: "Approved and committed to Payment Queue",
+      detail: [
+        "Receipt units allocated under transactional database lock with full audit history.",
+      ],
+    };
+  }
+  if (doc.stage === "dismissed") {
+    return {
+      tone: "risk",
+      title: "Proposal dismissed",
+      detail: ["This workflow was closed without payment queue commitment."],
+    };
+  }
+  return {
+    tone: "positive",
+    title: "3-way match and GST checks passed",
+    detail: [
+      `${doc.matches.length} goods receipt allocation(s) verified with exact paise Decimal arithmetic.`,
+    ],
+  };
 }
 
 function Detail({ doc, me, action, back }) {
@@ -323,6 +383,7 @@ function Detail({ doc, me, action, back }) {
     "batch_finance",
     "batch_executive",
   ].includes(doc.stage);
+  const verdict = workflowVerdict(doc);
 
   async function runCopilot() {
     setAssistBusy(true);
@@ -339,10 +400,10 @@ function Detail({ doc, me, action, back }) {
   const panels = {
     source: (
       <section className="panel">
-        <div className="row">
-          <h3>Source document</h3>
-          <a href={source} target="_blank" rel="noreferrer">
-            Open original ↗
+        <div className="row" style={{ marginBottom: 10 }}>
+          <h3 style={{ margin: 0 }}>Source document</h3>
+          <a className="link" href={source} target="_blank" rel="noreferrer">
+            Open original
           </a>
         </div>
         <object data={source} className="preview" aria-label="Source document">
@@ -374,34 +435,66 @@ function Detail({ doc, me, action, back }) {
           ))}
         </dl>
         <h4>Invoice lines</h4>
-        {doc.fields.lines?.map((l, i) => (
-          <p key={i}>
-            {l.po} · {l.sku} · HSN {l.hsn} · {l.qty} × {amount(l.unit_price)} ·
-            GST {l.gst_rate}%{" "}
-            {doc.evidence["lines." + i] && (
-              <a
-                href={source + "#page=" + doc.evidence["lines." + i].page}
-                target="_blank"
-                rel="noreferrer"
-              >
-                p.{doc.evidence["lines." + i].page}
-              </a>
-            )}
-          </p>
-        ))}
+        {doc.fields.lines?.length ? (
+          <div className="tablewrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>PO</th>
+                  <th>SKU</th>
+                  <th>HSN</th>
+                  <th className="num">Qty</th>
+                  <th className="num">Unit price</th>
+                  <th className="num">GST</th>
+                </tr>
+              </thead>
+              <tbody>
+                {doc.fields.lines.map((l, i) => (
+                  <tr key={i}>
+                    <td>{l.po}</td>
+                    <td>{l.sku}</td>
+                    <td>{l.hsn}</td>
+                    <td className="num">{l.qty}</td>
+                    <td className="num">{amount(l.unit_price)}</td>
+                    <td className="num">{l.gst_rate}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="muted">No line items extracted.</p>
+        )}
       </section>
     ),
     matches: (
       <section className="panel">
         <h3>Goods receipt matches</h3>
         {doc.matches.length ? (
-          doc.matches.map((m, i) => (
-            <p key={i}>
-              {m.grn} · {m.po} · {m.sku} <b>{m.qty} units</b>
-            </p>
-          ))
+          <div className="tablewrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>GRN</th>
+                  <th>Purchase order</th>
+                  <th>SKU</th>
+                  <th className="num">Allocated units</th>
+                </tr>
+              </thead>
+              <tbody>
+                {doc.matches.map((m, i) => (
+                  <tr key={i}>
+                    <td>{m.grn}</td>
+                    <td>{m.po}</td>
+                    <td>{m.sku}</td>
+                    <td className="num">{m.qty}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : (
-          <p>No matched quantities.</p>
+          <p className="muted">No matched quantities.</p>
         )}
       </section>
     ),
@@ -411,7 +504,7 @@ function Detail({ doc, me, action, back }) {
         {doc.events.map((ev, i) => (
           <details key={i}>
             <summary>
-              {ev.kind} · {ev.actor} · {stamp(ev.created)}
+              <strong>{ev.kind}</strong> by {ev.actor} on {stamp(ev.created)}
             </summary>
             <pre>{JSON.stringify(ev.details, null, 2)}</pre>
           </details>
@@ -423,84 +516,33 @@ function Detail({ doc, me, action, back }) {
   return (
     <>
       <button className="back" onClick={back}>
-        ← Invoice inbox
+        ← Back to invoice inbox
       </button>
       <div className="row">
         <div>
-          <p className="kicker">INVOICE REVIEW · VERSION {doc.version}</p>
+          <p className="crumb">Invoice review (Version {doc.version})</p>
           <h1>{doc.fields.number || "Unidentified invoice"}</h1>
         </div>
         <Badge stage={doc.stage} />
       </div>
-      {doc.timings?.length > 0 && (
-        <section className="panel">
-          <div className="row">
-            <strong>LangGraph Multi-Agent Execution Trace</strong>
-            <span className="badge enforced">Zero-Trust RLS Active</span>
-          </div>
-          <div className="pod-strip">
-            {doc.timings.map((t, idx) => (
-              <span className="pod-chip" key={idx}>
-                <strong>{t.pod}</strong> · {t.elapsed_ms} ms
-              </span>
-            ))}
-            <span className="pod-chip">
-              <strong>Guardrail_Verification_System</strong> ·{" "}
-              {doc.stage === "executive"
-                ? "Escalated (> ₹5L)"
-                : "Policy Enforced"}
-            </span>
-          </div>
-        </section>
-      )}
-      {doc.batch && (
-        <section className="panel">
-          <h3>
-            Approval batch · {amount(doc.batch.amount_exact ?? doc.batch.amount)}
-          </h3>
-          {doc.batch.items.map((member) => (
-            <p key={member.id}>
-              {member.number} · {member.supplier} · version {member.version} ·{" "}
-              {amount(member.total)}
-            </p>
+
+      <div className={"verdict " + verdict.tone} role="status">
+        <p className="verdict-title">{verdict.title}</p>
+        <ul>
+          {verdict.detail.map((item, i) => (
+            <li key={i}>{item}</li>
           ))}
-          {doc.batch.status === "pending" &&
-            me.queue_enabled &&
-            (me.role === "executive" ||
-              (me.role === "finance" && doc.stage === "batch_finance")) && (
-              <button
-                className="primary"
-                onClick={() =>
-                  action(
-                    () =>
-                      api("/batches/" + doc.batch.id + "/approve", "POST", {}),
-                    doc.id,
-                  )
-                }
-              >
-                Approve entire batch
-              </button>
-            )}
-        </section>
-      )}
-      {doc.issues.length > 0 && (
-        <div className="notice">
-          <strong>Review required</strong>
-          <ul>
-            {doc.issues.map((t, i) => (
-              <li key={i}>{t}</li>
-            ))}
-          </ul>
-        </div>
-      )}
+        </ul>
+      </div>
+
       <div className="actions">
         <button
           type="button"
-          className="secondary-accent"
+          className="subtle"
           disabled={assistBusy}
           onClick={runCopilot}
         >
-          {assistBusy ? "Analyzing…" : "AI Copilot: Diagnose & Draft"}
+          {assistBusy ? "Analyzing…" : "Diagnose with AI Copilot"}
         </button>
         {clerk && open && (
           <button onClick={() => setEdit(!edit)}>Review fields</button>
@@ -531,24 +573,33 @@ function Detail({ doc, me, action, back }) {
           </button>
         )}
         {clerk && open && (
-          <button onClick={() => close(!closing)}>Dismiss proposal</button>
+          <button className="danger" onClick={() => close(!closing)}>
+            Dismiss proposal
+          </button>
         )}
       </div>
-      {assistErr && <p className="notice">{assistErr}</p>}
+
+      {assistErr && (
+        <div className="verdict risk">
+          <p className="verdict-title">Copilot unavailable</p>
+          <p>{assistErr}</p>
+        </div>
+      )}
+
       {assist && (
         <section className="panel">
-          <div className="row">
-            <strong>AI Exception &amp; Escalation Copilot</strong>
-            <span className="badge pending">{assist.mode}</span>
+          <div className="row" style={{ marginBottom: 10 }}>
+            <h3 style={{ margin: 0 }}>AI Exception &amp; Escalation Copilot</h3>
+            <Badge stage={assist.mode} />
           </div>
-          <p>
-            <b>Diagnosis:</b> {assist.diagnosis}
+          <p style={{ margin: "0 0 8px" }}>
+            <strong>Diagnosis:</strong> {assist.diagnosis}
           </p>
-          <p>
-            <b>Recommended action:</b> {assist.recommended_action}
+          <p style={{ margin: "0 0 8px" }}>
+            <strong>Recommended action:</strong> {assist.recommended_action}
           </p>
-          <p>
-            <b>Automated Supplier / Approver Draft:</b>
+          <p style={{ margin: "0 0 4px" }}>
+            <strong>Supplier / Approver message draft:</strong>
           </p>
           <pre>{assist.vendor_message}</pre>
           {clerk && assist.suggested_adapter && (
@@ -576,6 +627,57 @@ function Detail({ doc, me, action, back }) {
           )}
         </section>
       )}
+
+      {doc.batch && (
+        <section className="panel">
+          <h3>
+            Approval batch total:{" "}
+            {amount(doc.batch.amount_exact ?? doc.batch.amount)}
+          </h3>
+          <div className="tablewrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Invoice</th>
+                  <th>Supplier</th>
+                  <th className="num">Version</th>
+                  <th className="num">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {doc.batch.items.map((member) => (
+                  <tr key={member.id}>
+                    <td>{member.number}</td>
+                    <td>{member.supplier}</td>
+                    <td className="num">{member.version}</td>
+                    <td className="num">{amount(member.total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {doc.batch.status === "pending" &&
+            me.queue_enabled &&
+            (me.role === "executive" ||
+              (me.role === "finance" && doc.stage === "batch_finance")) && (
+              <div className="actions">
+                <button
+                  className="primary"
+                  onClick={() =>
+                    action(
+                      () =>
+                        api("/batches/" + doc.batch.id + "/approve", "POST", {}),
+                      doc.id,
+                    )
+                  }
+                >
+                  Approve entire batch
+                </button>
+              </div>
+            )}
+        </section>
+      )}
+
       {closing && (
         <form
           className="panel"
@@ -593,9 +695,12 @@ function Detail({ doc, me, action, back }) {
               onChange={(e) => reason(e.target.value)}
             />
           </label>
-          <button>Confirm dismissal</button>
+          <div className="actions">
+            <button className="danger">Confirm dismissal</button>
+          </div>
         </form>
       )}
+
       {edit && (
         <Correction
           doc={doc}
@@ -605,6 +710,49 @@ function Detail({ doc, me, action, back }) {
           }}
         />
       )}
+
+      {doc.timings?.length > 0 && (
+        <section className="panel">
+          <div className="row" style={{ marginBottom: 10 }}>
+            <h3 style={{ margin: 0 }}>LangGraph Agent Execution Trace</h3>
+            <Badge stage="enforced" />
+          </div>
+          <div className="tablewrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Worker Pod</th>
+                  <th>Role</th>
+                  <th className="num">Elapsed (ms)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {doc.timings.map((t, idx) => (
+                  <tr key={idx}>
+                    <td>
+                      <code>{t.pod}</code>
+                    </td>
+                    <td>Bounded LangGraph checkpoint</td>
+                    <td className="num">{t.elapsed_ms}</td>
+                  </tr>
+                ))}
+                <tr>
+                  <td>
+                    <code>Guardrail_Verification_System</code>
+                  </td>
+                  <td>
+                    {doc.stage === "executive"
+                      ? "Escalated (> ₹5,00,000 executive cap)"
+                      : "Tenant RLS & GST policy enforced"}
+                  </td>
+                  <td className="num">Deterministic</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       <div className="detail-grid">
         {doc.components.map(
           (k) =>
@@ -641,7 +789,7 @@ function Adapters({ rows, me, run }) {
             />
           </label>
           <label>
-            Invoice field
+            Canonical invoice field
             <select value={target} onChange={(e) => setTarget(e.target.value)}>
               {Object.entries(fieldNames).map(([k, v]) => (
                 <option key={k} value={k}>
@@ -655,22 +803,31 @@ function Adapters({ rows, me, run }) {
       )}
       {rows.map((r) => (
         <article className="panel" key={r.id}>
-          <div className="row">
+          <div className="row" style={{ marginBottom: 10 }}>
             <strong>
               {Object.entries(r.aliases)
-                .map(([a, b]) => a + " → " + b)
+                .map(([a, b]) => `${a} → ${b}`)
                 .join(", ")}
             </strong>
-            <div className="pod-strip" style={{ marginTop: 0 }}>
+            <div className="actions" style={{ margin: 0 }}>
               <Badge stage={r.report?.status || r.status} />
               <Badge stage={r.status} />
             </div>
           </div>
-          <p className="muted" style={{ marginTop: 8 }}>
-            AST Risk Score: {r.report?.risk_score ?? 0} · Attempts:{" "}
-            {(r.report?.attempts || []).join(" → ")} · Sandbox:{" "}
-            {r.report?.sandbox}
-          </p>
+          <dl>
+            <div>
+              <dt>Prompt B AST Risk Score</dt>
+              <dd>{r.report?.risk_score ?? 0}</dd>
+            </div>
+            <div>
+              <dt>Self-Healing Audit Attempts</dt>
+              <dd>{(r.report?.attempts || []).join(", ") || "APPROVED"}</dd>
+            </div>
+            <div>
+              <dt>gVisor Sandbox Status</dt>
+              <dd>{r.report?.sandbox || "Pending"}</dd>
+            </div>
+          </dl>
           {r.code && <pre className="code-block">{r.code}</pre>}
           {me.role === "qa" && r.status === "staged" && (
             <div className="actions">
@@ -686,7 +843,11 @@ function Adapters({ rows, me, run }) {
           )}
         </article>
       ))}
-      {!rows.length && <p className="empty">No supplier adapters staged.</p>}
+      {!rows.length && (
+        <div className="panel">
+          <p className="empty">No supplier adapters staged yet.</p>
+        </div>
+      )}
     </>
   );
 }
@@ -746,7 +907,7 @@ function SecurityView({ specs }) {
         <h3>Three-Stage Zero-Trust Guardrail Architecture</h3>
         <p className="muted">
           Every autonomous code proposal and database query passes through three
-          deterministic security gates before touching live enterprise data.
+          deterministic security gates before reaching corporate data.
         </p>
         {specs && (
           <div className="stage-grid">
@@ -772,45 +933,49 @@ function SecurityView({ specs }) {
       <section className="panel">
         <h3>Live Interceptor &amp; AST Firewall Playground</h3>
         <p className="muted">
-          Test arbitrary generated Python or SQL against Stage 1 AST &amp; SQL
-          Struct Verification (Prompt B Auditor):
+          Test generated Python or SQL against Stage 1 AST &amp; SQL Struct
+          Verification (Prompt B Auditor). Edit the allowed alias mapping below
+          when testing custom projections.
         </p>
         <div className="actions">
           <button
             type="button"
+            className="subtle"
             onClick={() => {
               setCode(PRESETS.malicious.code);
               setSql(PRESETS.malicious.sql);
               setAliasText(PRESETS.malicious.aliasText);
             }}
           >
-            Preset: Malicious OS System Call
+            Preset: Malicious OS Call
           </button>
           <button
             type="button"
+            className="subtle"
             onClick={() => {
               setCode(PRESETS.sql.code);
               setSql(PRESETS.sql.sql);
               setAliasText(PRESETS.sql.aliasText);
             }}
           >
-            Preset: Unauthorized SQL Modification
+            Preset: Unauthorized SQL Write
           </button>
           <button
             type="button"
+            className="subtle"
             onClick={() => {
               setCode(PRESETS.clean.code);
               setSql(PRESETS.clean.sql);
               setAliasText(PRESETS.clean.aliasText);
             }}
           >
-            Preset: Approved Clean Projection
+            Preset: Clean Projection
           </button>
         </div>
 
         <form onSubmit={runAudit}>
           <label style={{ marginBottom: 12 }}>
-            Allowed Alias Projection Mapping (format: label:field, comma-separated)
+            Allowed Alias Projection Mapping (label:field, comma-separated)
             <input
               value={aliasText}
               onChange={(e) => setAliasText(e.target.value)}
@@ -844,18 +1009,31 @@ function SecurityView({ specs }) {
           </div>
         </form>
 
-        {error && <p className="notice">{error}</p>}
+        {error && (
+          <div className="verdict risk">
+            <p className="verdict-title">Audit request error</p>
+            <p>{error}</p>
+          </div>
+        )}
 
         {auditRes && (
-          <div className="stage-card">
+          <div
+            className={
+              "verdict " +
+              (auditRes.status === "APPROVED" ? "positive" : "risk")
+            }
+          >
             <div className="row">
-              <strong>
-                Interceptor Verdict · Risk Score:{" "}
-                {auditRes.ast_audit.risk_score}
-              </strong>
+              <p className="verdict-title">
+                Verdict: {auditRes.status} (AST Risk Score:{" "}
+                {auditRes.ast_audit.risk_score})
+              </p>
               <Badge stage={auditRes.status} />
             </div>
-            <pre>{JSON.stringify(auditRes, null, 2)}</pre>
+            <details style={{ marginTop: 10 }}>
+              <summary>Inspect raw Prompt B &amp; SQL verification payload</summary>
+              <pre>{JSON.stringify(auditRes, null, 2)}</pre>
+            </details>
           </div>
         )}
       </section>
@@ -867,32 +1045,26 @@ const SWARM_AGENTS = [
   {
     name: "Orchestrator / Dispatcher (Prompt A)",
     role: "Decomposes natural-language intents into atomic Worker Pod steps with mandatory guardrail termination.",
-    status: "enforced",
   },
   {
     name: "Ingestion_Pod (Vision + RapidOCR)",
-    role: "Extracts PDF/scan invoices into validated Pydantic models with page coordinates & pgvector RAG history.",
-    status: "enforced",
+    role: "Extracts PDF and scan invoices into validated Pydantic models with page coordinates and pgvector RAG history.",
   },
   {
     name: "Validation_Pod (3-Way Match + GST)",
     role: "Computes exact paise Decimal math against POs, GRNs, CGST/SGST/IGST, and duplicate checks.",
-    status: "enforced",
   },
   {
     name: "API_Synthesis_Pod (Auto-Coding)",
     role: "Generates declarative Python supplier adapters on demand without manual engineering.",
-    status: "enforced",
   },
   {
     name: "Code Auditor & Interceptor (Prompt B)",
     role: "Enforces Python AST allowlists, sqlglot read-shape checks, gVisor isolation, and ₹5,00,000 caps.",
-    status: "enforced",
   },
   {
     name: "Telemetrist & Recovery Agent",
     role: "Resumes stalled LangGraph checkpoints and auto-stages adapters from repeated clerk corrections.",
-    status: "enforced",
   },
 ];
 
@@ -934,9 +1106,9 @@ function AgentsView({ me }) {
             <div className="stage-card" key={ag.name}>
               <div className="row">
                 <strong>{ag.name}</strong>
-                <Badge stage={ag.status} />
+                <Badge stage="enforced" />
               </div>
-              <p className="muted" style={{ margin: "8px 0 0", fontSize: 13 }}>
+              <p className="muted" style={{ margin: "8px 0 0" }}>
                 {ag.role}
               </p>
             </div>
@@ -945,9 +1117,9 @@ function AgentsView({ me }) {
       </section>
 
       <section className="panel">
-        <h3>Prompt A · Hierarchical Orchestrator &amp; LangGraph Swarm</h3>
+        <h3>Prompt A: Hierarchical Orchestrator &amp; LangGraph Swarm</h3>
         <p className="muted">
-          Deconstructs raw business intent into atomic worker pod tasks across{" "}
+          Deconstructs business intent into atomic worker pod tasks across{" "}
           <code>Ingestion_Pod</code>, <code>Validation_Pod</code>,{" "}
           <code>Database_Pod</code>, <code>API_Synthesis_Pod</code>, and{" "}
           <code>Guardrail_Verification_System</code>.
@@ -955,6 +1127,7 @@ function AgentsView({ me }) {
         <div className="actions">
           <button
             type="button"
+            className="subtle"
             onClick={() =>
               setIntent(
                 "Process GST invoice, 3-way match against PO & GRN, and queue payment",
@@ -965,6 +1138,7 @@ function AgentsView({ me }) {
           </button>
           <button
             type="button"
+            className="subtle"
             onClick={() =>
               setIntent("Synthesize new supplier bill_no adapter safely")
             }
@@ -973,6 +1147,7 @@ function AgentsView({ me }) {
           </button>
           <button
             type="button"
+            className="subtle"
             onClick={() =>
               setIntent("Run telemetrist self-healing recovery on stalled jobs")
             }
@@ -982,7 +1157,7 @@ function AgentsView({ me }) {
         </div>
         <form onSubmit={runOrchestrator} className="inline-form">
           <label style={{ flex: 1 }}>
-            Business Intent
+            Business intent
             <input
               value={intent}
               onChange={(e) => setIntent(e.target.value)}
@@ -994,7 +1169,40 @@ function AgentsView({ me }) {
           <button className="primary">Dispatch Agent Swarm</button>
         </form>
         {plan && (
-          <pre className="code-block">{JSON.stringify(plan, null, 2)}</pre>
+          <div style={{ marginTop: 14 }}>
+            <div className="tablewrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th className="num">Step</th>
+                    <th>Target Pod</th>
+                    <th>Action</th>
+                    <th>Mode</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {plan.steps.map((s) => (
+                    <tr key={s.step_sequence}>
+                      <td className="num">{s.step_sequence}</td>
+                      <td>
+                        <code>{s.target_pod}</code>
+                      </td>
+                      <td>
+                        <code>{s.action}</code>
+                      </td>
+                      <td>
+                        <Badge stage={plan.mode} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <details style={{ marginTop: 8 }}>
+              <summary>Inspect raw execution graph JSON ({plan.workflow_id})</summary>
+              <pre className="code-block">{JSON.stringify(plan, null, 2)}</pre>
+            </details>
+          </div>
         )}
       </section>
 
@@ -1002,7 +1210,7 @@ function AgentsView({ me }) {
         <div className="row">
           <div>
             <h3>Telemetrist &amp; Self-Healing Recovery Agent</h3>
-            <p className="muted">
+            <p className="muted" style={{ marginBottom: 0 }}>
               Resumes stalled LangGraph checkpoints and stages auto-coded
               supplier adapters from repeated clerk corrections.
             </p>
@@ -1010,7 +1218,7 @@ function AgentsView({ me }) {
           {["clerk", "qa"].includes(me.role) && (
             <button
               type="button"
-              className="secondary-accent"
+              className="primary"
               onClick={triggerMaintenance}
             >
               Run Telemetrist Cycle Now
@@ -1020,7 +1228,12 @@ function AgentsView({ me }) {
         {maint && <pre>{JSON.stringify(maint, null, 2)}</pre>}
       </section>
 
-      {error && <p className="notice">{error}</p>}
+      {error && (
+        <div className="verdict risk">
+          <p className="verdict-title">Agent request failed</p>
+          <p>{error}</p>
+        </div>
+      )}
 
       <section className="panel">
         <h3>External Builder APIs (OpenAPI 3.1)</h3>
@@ -1029,10 +1242,20 @@ function AgentsView({ me }) {
           REST using Bearer tokens.
         </p>
         <div className="actions">
-          <a className="btn primary" href="/docs" target="_blank" rel="noreferrer">
+          <a
+            className="btn primary"
+            href="/docs"
+            target="_blank"
+            rel="noreferrer"
+          >
             Open Interactive Swagger (/docs)
           </a>
-          <a className="btn" href="/openapi.json" target="_blank" rel="noreferrer">
+          <a
+            className="btn"
+            href="/openapi.json"
+            target="_blank"
+            rel="noreferrer"
+          >
             Raw OpenAPI Schema (/openapi.json)
           </a>
           <a className="btn" href="/health" target="_blank" rel="noreferrer">
@@ -1064,42 +1287,63 @@ function ContextJITView({ rows, queryText, inspect }) {
     <>
       <div className="cards">
         <div className="panel">
-          <small>JIT Query Match Count</small>
+          <small>Matched workflows</small>
           <strong>{rows.length}</strong>
         </div>
         <div className="panel">
-          <small>Matched INR Exposure</small>
+          <small>Matched INR exposure</small>
           <strong>{amount(totalExposure)}</strong>
         </div>
         <div className="panel">
-          <small>Vector Search Scope</small>
-          <strong style={{ fontSize: 18 }}>
+          <small>Search scope</small>
+          <strong style={{ fontSize: "var(--text-lg)" }}>
             {queryText || "Tenant pgvector"}
           </strong>
         </div>
       </div>
       <div className="panel">
-        <div className="row">
-          <h3>Semantic Vector Results (pgvector)</h3>
-          <div className="pod-strip" style={{ marginTop: 0 }}>
+        <div className="row" style={{ marginBottom: 12 }}>
+          <h3 style={{ margin: 0 }}>Semantic Vector Results</h3>
+          <div className="actions" style={{ margin: 0 }}>
             {Object.entries(byStage).map(([stage, count]) => (
-              <span key={stage} className="pod-chip">
-                <Badge stage={stage} /> {count}
+              <span key={stage} className="badge">
+                {labels[stage] || stage}: {count}
               </span>
             ))}
           </div>
         </div>
-        {rows.map((r) => (
-          <p key={r.id}>
-            <button className="link" onClick={() => inspect(r.id)}>
-              {r.number || r.summary || r.id}
-            </button>{" "}
-            {r.supplier && <span>· {r.supplier}</span>}{" "}
-            {r.amount && <span>· {amount(r.amount)}</span>}{" "}
-            <Badge stage={r.stage} />
-          </p>
-        ))}
-        {!rows.length && <p>No matching history in this tenant.</p>}
+        {rows.length ? (
+          <div className="tablewrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Invoice</th>
+                  <th>Supplier GSTIN</th>
+                  <th className="num">Amount</th>
+                  <th>Stage</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id}>
+                    <td>
+                      <button className="link" onClick={() => inspect(r.id)}>
+                        {r.number || r.summary || r.id}
+                      </button>
+                    </td>
+                    <td>{r.supplier || "—"}</td>
+                    <td className="num">{amount(r.amount)}</td>
+                    <td>
+                      <Badge stage={r.stage} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="empty">No matching workflows found in this tenant.</p>
+        )}
       </div>
     </>
   );
@@ -1212,6 +1456,22 @@ function Workspace({ me, logout }) {
         )
       : rows;
 
+  const inboxSummary = rows.reduce(
+    (acc, r) => {
+      if (r.stage === "ready") acc.ready += 1;
+      else if (r.stage === "review") acc.review += 1;
+      else if (
+        ["pending", "executive", "batch_finance", "batch_executive"].includes(
+          r.stage,
+        )
+      )
+        acc.approvals += 1;
+      else if (r.stage === "queued") acc.queued += 1;
+      return acc;
+    },
+    { ready: 0, review: 0, approvals: 0, queued: 0 },
+  );
+
   const go = (name) => {
     filterBy("all");
     show(name);
@@ -1221,20 +1481,22 @@ function Workspace({ me, logout }) {
     <div className="shell">
       <aside>
         <Brand />
-        <div className="nav-head">ACCOUNTS PAYABLE</div>
-        <nav>
-          {Object.entries(sections)
-            .filter(([k]) => k !== "context")
-            .map(([k, v]) => (
-              <button
-                key={k}
-                className={tab === k ? "active" : ""}
-                onClick={() => go(k)}
-              >
-                {v}
-              </button>
-            ))}
-        </nav>
+        <div>
+          <div className="nav-label">Accounts Payable</div>
+          <nav>
+            {Object.entries(sections)
+              .filter(([k]) => k !== "context")
+              .map(([k, v]) => (
+                <button
+                  key={k}
+                  className={tab === k ? "active" : ""}
+                  onClick={() => go(k)}
+                >
+                  {v}
+                </button>
+              ))}
+          </nav>
+        </div>
         <div className="profile">
           <b>{me.tenant}</b>
           <small>{me.role} workspace</small>
@@ -1243,9 +1505,8 @@ function Workspace({ me, logout }) {
       </aside>
       <main className="workspace">
         <header>
-          <span>Finance workspace</span>
-          <span className="mode">
-            <i />
+          <span>{me.user}</span>
+          <span className={"mode-pill " + (me.queue_enabled ? "live" : "shadow")}>
             {me.queue_enabled ? "Internal queue enabled" : "Shadow mode"}
           </span>
         </header>
@@ -1265,7 +1526,7 @@ function Workspace({ me, logout }) {
           >
             <input
               aria-label="Search workspace"
-              placeholder="Ask Oracle natural language (e.g., 'show security', 'pending approvals', 'show agents', 'Deccan')…"
+              placeholder="Ask Oracle in plain English (e.g. 'show security', 'pending approvals', 'show agents')…"
               value={q}
               required
               maxLength="200"
@@ -1274,9 +1535,10 @@ function Workspace({ me, logout }) {
             <button className="primary">Search</button>
           </form>
           {err && (
-            <p className="notice" role="alert">
-              {err}
-            </p>
+            <div className="verdict risk" role="alert">
+              <p className="verdict-title">Action could not complete</p>
+              <p>{err}</p>
+            </div>
           )}
           <fieldset disabled={busy} className="content">
             {doc ? (
@@ -1291,20 +1553,13 @@ function Workspace({ me, logout }) {
               <>
                 <div className="row heading">
                   <div>
-                    <p className="kicker">
-                      {me.tenant.toUpperCase()} · FINANCE
+                    <p className="crumb">
+                      {me.tenant[0].toUpperCase() + me.tenant.slice(1)} workspace
                     </p>
                     <h1>{sections[tab]}</h1>
                   </div>
                   {tab === "invoices" && me.role === "clerk" && (
-                    <div className="actions">
-                      <button
-                        type="button"
-                        className="secondary-accent"
-                        onClick={ingestSample}
-                      >
-                        Run sample invoice
-                      </button>
+                    <div className="actions" style={{ margin: 0 }}>
                       <label className="primary upload">
                         Upload invoice
                         <input
@@ -1321,9 +1576,28 @@ function Workspace({ me, logout }) {
                           }}
                         />
                       </label>
+                      <button type="button" onClick={ingestSample}>
+                        Run sample invoice
+                      </button>
                     </div>
                   )}
                 </div>
+
+                {tab === "invoices" && rows.length > 0 && (
+                  <div
+                    className={
+                      "verdict " +
+                      (inboxSummary.review > 0 ? "caution" : "positive")
+                    }
+                  >
+                    <p className="verdict-title">
+                      {inboxSummary.queued} queued, {inboxSummary.approvals}{" "}
+                      awaiting approval, {inboxSummary.ready} ready to submit,{" "}
+                      {inboxSummary.review} needing review
+                    </p>
+                  </div>
+                )}
+
                 {tab === "invoices" && (
                   <div className="filters">
                     {[
@@ -1341,19 +1615,23 @@ function Workspace({ me, logout }) {
                     ))}
                   </div>
                 )}
+
                 {tab === "invoices" && selected.length >= 2 && (
-                  <button
-                    className="primary"
-                    onClick={async () => {
-                      const ok = await run(() =>
-                        api("/batches", "POST", { items: selected }),
-                      );
-                      if (ok) select([]);
-                    }}
-                  >
-                    Submit {selected.length} invoices as one batch
-                  </button>
+                  <div className="actions">
+                    <button
+                      className="primary"
+                      onClick={async () => {
+                        const ok = await run(() =>
+                          api("/batches", "POST", { items: selected }),
+                        );
+                        if (ok) select([]);
+                      }}
+                    >
+                      Submit {selected.length} invoices as one batch
+                    </button>
+                  </div>
                 )}
+
                 {tab === "invoices" && (
                   <div className="tablewrap">
                     <table>
@@ -1361,7 +1639,7 @@ function Workspace({ me, logout }) {
                         <tr>
                           <th>Invoice</th>
                           <th>Supplier GSTIN</th>
-                          <th>Amount</th>
+                          <th className="num">Amount</th>
                           <th>Status</th>
                         </tr>
                       </thead>
@@ -1396,7 +1674,7 @@ function Workspace({ me, logout }) {
                               </button>
                             </td>
                             <td>{r.supplier || "—"}</td>
-                            <td>{amount(r.amount)}</td>
+                            <td className="num">{amount(r.amount)}</td>
                             <td>
                               <Badge stage={r.stage} />
                             </td>
@@ -1409,13 +1687,14 @@ function Workspace({ me, logout }) {
                     )}
                   </div>
                 )}
+
                 {tab === "queue" && (
                   <div className="tablewrap">
                     <table>
                       <thead>
                         <tr>
                           <th>Approved invoice</th>
-                          <th>Amount</th>
+                          <th className="num">Amount</th>
                           <th>Approver</th>
                           <th>Queued</th>
                         </tr>
@@ -1431,7 +1710,9 @@ function Workspace({ me, logout }) {
                                 {r.business_key}
                               </button>
                             </td>
-                            <td>{amount(r.amount_exact ?? r.amount)}</td>
+                            <td className="num">
+                              {amount(r.amount_exact ?? r.amount)}
+                            </td>
                             <td>{r.approver}</td>
                             <td>{stamp(r.created)}</td>
                           </tr>
@@ -1443,9 +1724,11 @@ function Workspace({ me, logout }) {
                     )}
                   </div>
                 )}
+
                 {tab === "context" && (
                   <ContextJITView rows={rows} queryText={q} inspect={inspect} />
                 )}
+
                 {tab === "operations" && ops && (
                   <>
                     <div className="cards">
@@ -1465,21 +1748,45 @@ function Workspace({ me, logout }) {
                       ))}
                     </div>
                     <section className="panel">
-                      <h3>Worker latency</h3>
-                      {ops.timings.map((t) => (
-                        <p key={t.pod}>
-                          {t.pod} · p95 {t.p95_ms} ms · {t.runs} runs
-                        </p>
-                      ))}
-                      <h3>Workflow status</h3>
-                      {ops.stages.map((r) => (
-                        <p key={r.stage}>
-                          <Badge stage={r.stage} /> {r.count}
-                        </p>
-                      ))}
+                      <h3>Worker Pod Latency</h3>
+                      {ops.timings.length ? (
+                        <div className="tablewrap">
+                          <table className="data-table">
+                            <thead>
+                              <tr>
+                                <th>Worker Pod</th>
+                                <th className="num">p95 Latency (ms)</th>
+                                <th className="num">Runs</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {ops.timings.map((t) => (
+                                <tr key={t.pod}>
+                                  <td>
+                                    <code>{t.pod}</code>
+                                  </td>
+                                  <td className="num">{t.p95_ms}</td>
+                                  <td className="num">{t.runs}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <p className="muted">No pod timings recorded yet.</p>
+                      )}
+                      <h4>Workflow Status Breakdown</h4>
+                      <div className="actions">
+                        {ops.stages.map((r) => (
+                          <span key={r.stage} className="badge">
+                            {labels[r.stage] || r.stage}: {r.count}
+                          </span>
+                        ))}
+                      </div>
                     </section>
                   </>
                 )}
+
                 {tab === "adapters" && (
                   <Adapters rows={rows} me={me} run={run} />
                 )}
