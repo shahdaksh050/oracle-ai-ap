@@ -259,6 +259,10 @@ def details(wid: UUID, actor: User):
             "SELECT kind,actor,details,created FROM event WHERE workflow_id=%s ORDER BY id",
             (wid,),
         ).fetchall()
+        row["timings"] = db.execute(
+            "SELECT pod,elapsed_ms,recorded FROM timing WHERE workflow_id=%s ORDER BY recorded",
+            (wid,),
+        ).fetchall()
         if row["batch_id"]:
             row["batch"] = db.execute(
                 "SELECT id,amount,amount::text AS amount_exact,status,items FROM batch WHERE id=%s",
@@ -315,6 +319,112 @@ def dismiss(wid: UUID, body: Dismiss, actor: User):
     return workflows.dismiss(actor, wid, body.version, body.reason)
 
 
+class AssistResponse(Strict):
+    diagnosis: str = Field(min_length=2, max_length=600)
+    recommended_action: str = Field(min_length=2, max_length=600)
+    suggested_adapter: dict[str, str] | None = None
+    vendor_message: str = Field(min_length=2, max_length=1000)
+
+
+@app.post("/api/workflows/{wid}/assist")
+def assist(wid: UUID, actor: User):
+    """AI Exception & Escalation Copilot: diagnose workflow issues and draft next actions."""
+    with transaction(actor) as db:
+        row = workflow(db, wid)
+    issues = row["issues"] or []
+    fields_data = row["fields"] or {}
+    stage_name = row["stage"]
+    mode = "deterministic"
+    result = None
+    if documents.resolve_model_config():
+        try:
+            prompt = (
+                "SYSTEM INSTRUCTION: Enterprise AP Exception & Escalation Copilot.\n"
+                "Analyze this invoice workflow and produce concise, actionable guidance for the operator. "
+                "Do NOT invent financial figures not in the data.\n"
+                f"Stage: {stage_name}\n"
+                f"Issues: {json.dumps(issues)}\n"
+                f"Fields: {json.dumps(fields_data)}\n"
+                f"Matches: {json.dumps(row['matches'])}\n"
+                "Return ONLY JSON matching: "
+                + json.dumps(AssistResponse.model_json_schema())
+            )
+            raw = documents.model_json([{"role": "user", "content": prompt}])
+            result = AssistResponse.model_validate(raw)
+            mode = "llm"
+        except (
+            httpx.HTTPError,
+            ValidationError,
+            ValueError,
+            KeyError,
+            IndexError,
+            TypeError,
+        ) as exc:
+            logging.getLogger(__name__).info(
+                "Assist inference unavailable (%s)", type(exc).__name__
+            )
+    if result is None:
+        inv_no = fields_data.get("number") or "Unidentified Invoice"
+        supplier = fields_data.get("supplier") or "Vendor"
+        total = fields_data.get("total") or "0.00"
+        suggested_adapter = None
+        if any("number" in i.lower() for i in issues):
+            suggested_adapter = {"bill no": "number"}
+            diagnosis = (
+                "Invoice identifier is missing due to an unmapped supplier label "
+                f"(issues: {', '.join(issues)})."
+            )
+            recommended_action = (
+                "Inspect page 1 in Source document, enter the invoice number via 'Review fields', "
+                "and stage a supplier adapter ('bill no' -> 'number') so future bills auto-extract."
+            )
+            vendor_message = (
+                f"Hello {supplier}, we received your invoice totaling INR {total}. "
+                "Please confirm the canonical Tax Invoice Number and include 'number:' on future PDFs for instant automated settlement."
+            )
+        elif stage_name == "executive":
+            diagnosis = (
+                f"Invoice {inv_no} (INR {total}) passed 3-way match against PO & GRN, "
+                f"and triggered Stage 3 Hardcoded Enterprise Rule Cap (> INR {CAP:,.2f})."
+            )
+            recommended_action = (
+                "Sign in as an Executive approver (saffron-executive) to review matched receipts "
+                "and authorize the payment queue entry."
+            )
+            vendor_message = (
+                f"Executive Authorization Request: Invoice {inv_no} from {supplier} for INR {total} "
+                "passed automated 3-way PO/GRN & GST validation and awaits executive sign-off."
+            )
+        elif issues:
+            diagnosis = f"Policy & 3-way match flagged: {'; '.join(issues)}."
+            recommended_action = (
+                "Verify extracted quantities, GST rates, and PO/GRN allocations against the source PDF, "
+                "then submit a cited correction or dismiss duplicate copies."
+            )
+            vendor_message = (
+                f"Hello {supplier}, regarding invoice {inv_no} (INR {total}): our automated 3-way match "
+                f"flagged ({'; '.join(issues)}). Please share an updated tax invoice or GRN reference."
+            )
+        else:
+            diagnosis = f"Workflow {inv_no} is clean in stage '{stage_name}' with {len(row['matches'])} matched receipt allocation(s)."
+            recommended_action = (
+                "Proceed with submission or finance authorization in the workspace."
+            )
+            vendor_message = f"Update for {supplier}: Invoice {inv_no} (INR {total}) passed automated 3-way matching."
+        result = AssistResponse(
+            diagnosis=diagnosis,
+            recommended_action=recommended_action,
+            suggested_adapter=suggested_adapter,
+            vendor_message=vendor_message,
+        )
+    return {
+        "workflow_id": wid,
+        "stage": stage_name,
+        "mode": mode,
+        **result.model_dump(),
+    }
+
+
 class Member(Version):
     id: UUID
 
@@ -345,8 +455,9 @@ def queue(actor: User):
 def context(actor: User, q: str = Query(min_length=1, max_length=200)):
     with transaction(actor) as db:
         return db.execute(
-            """SELECT id,summary,stage FROM workflow WHERE embedding IS NOT NULL
-                           ORDER BY embedding <=> %s::vector LIMIT 8""",
+            """SELECT id,summary,stage,fields->>'number' AS number,fields->>'supplier' AS supplier,
+                      fields->>'total' AS amount FROM workflow WHERE embedding IS NOT NULL
+                      ORDER BY embedding <=> %s::vector LIMIT 8""",
             (context_vector(q),),
         ).fetchall()
 
@@ -665,7 +776,7 @@ def stage(body: AdapterInput, actor: User):
 def adapters_list(actor: User):
     with transaction(actor) as db:
         return db.execute(
-            "SELECT id,aliases,status,created_by,released_by,report FROM adapter ORDER BY created DESC"
+            "SELECT id,aliases,code,status,created_by,released_by,report FROM adapter ORDER BY created DESC"
         ).fetchall()
 
 

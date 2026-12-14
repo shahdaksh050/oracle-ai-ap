@@ -41,18 +41,24 @@ textarea {
 }
 
 button,
-.upload {
+.upload,
+.btn {
   padding: 8px 15px;
   border-radius: 7px;
   border: 1px solid #cbd5e1;
   background: #ffffff;
   color: #0f172a;
   font-weight: 560;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 
 button:hover:not(:disabled),
-.upload:hover {
+.upload:hover,
+.btn:hover {
   background: #f1f5f9;
 }
 
@@ -62,14 +68,34 @@ fieldset:disabled button {
   cursor: wait;
 }
 
-.primary {
+.primary,
+.btn.primary {
   background: #0f172a;
   border: 1px solid #0f172a;
   color: #ffffff;
 }
 
-.primary:hover:not(:disabled) {
+.primary:hover:not(:disabled),
+.btn.primary:hover {
   background: #1e293b;
+}
+
+.pod-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.pod-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  font-size: 12.5px;
 }
 
 .secondary-accent {

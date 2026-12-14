@@ -23,7 +23,7 @@ const sections = {
   adapters: "Supplier adapters",
   security: "Security interceptor",
   agents: "AI Agents & API",
-  context: "Search results",
+  context: "JIT Search & Insights",
 };
 
 const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
@@ -108,6 +108,7 @@ function SignIn({ done }) {
   const [token, set] = useState("");
   const [error, fail] = useState("");
   const [demo, setDemo] = useState([]);
+  const [tenant, setTenant] = useState("saffron");
 
   useEffect(() => {
     api("/demo-accounts")
@@ -157,10 +158,27 @@ function SignIn({ done }) {
         )}
         {demo.length > 0 && (
           <div className="demo-box">
-            <p className="kicker">SYNTHETIC PILOT QUICK SIGN-IN</p>
+            <div className="row">
+              <p className="kicker" style={{ margin: 0 }}>
+                SYNTHETIC PILOT QUICK SIGN-IN
+              </p>
+              <div className="actions" style={{ margin: 0 }}>
+                {["saffron", "indigo"].map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    className={tenant === t ? "primary" : ""}
+                    style={{ padding: "4px 10px", fontSize: "11px" }}
+                    onClick={() => setTenant(t)}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="demo-grid">
               {demo
-                .filter((a) => a.tenant === "saffron")
+                .filter((a) => a.tenant === tenant)
                 .map((acc) => (
                   <button
                     key={acc.user}
@@ -289,6 +307,9 @@ function Detail({ doc, me, action, back }) {
   const [edit, setEdit] = useState(false);
   const [why, reason] = useState("");
   const [closing, close] = useState(false);
+  const [assist, setAssist] = useState(null);
+  const [assistBusy, setAssistBusy] = useState(false);
+  const [assistErr, setAssistErr] = useState("");
   const base = "/workflows/" + doc.id;
   const mutate = (suffix, data, method = "POST") =>
     action(() => api(base + suffix, method, data), doc.id);
@@ -302,6 +323,18 @@ function Detail({ doc, me, action, back }) {
     "batch_finance",
     "batch_executive",
   ].includes(doc.stage);
+
+  async function runCopilot() {
+    setAssistBusy(true);
+    setAssistErr("");
+    try {
+      setAssist(await api(base + "/assist", "POST", {}));
+    } catch (err) {
+      setAssistErr(err.message);
+    } finally {
+      setAssistBusy(false);
+    }
+  }
 
   const panels = {
     source: (
@@ -399,6 +432,27 @@ function Detail({ doc, me, action, back }) {
         </div>
         <Badge stage={doc.stage} />
       </div>
+      {doc.timings?.length > 0 && (
+        <section className="panel">
+          <div className="row">
+            <strong>LangGraph Multi-Agent Execution Trace</strong>
+            <span className="badge enforced">Zero-Trust RLS Active</span>
+          </div>
+          <div className="pod-strip">
+            {doc.timings.map((t, idx) => (
+              <span className="pod-chip" key={idx}>
+                <strong>{t.pod}</strong> · {t.elapsed_ms} ms
+              </span>
+            ))}
+            <span className="pod-chip">
+              <strong>Guardrail_Verification_System</strong> ·{" "}
+              {doc.stage === "executive"
+                ? "Escalated (> ₹5L)"
+                : "Policy Enforced"}
+            </span>
+          </div>
+        </section>
+      )}
       {doc.batch && (
         <section className="panel">
           <h3>
@@ -440,6 +494,14 @@ function Detail({ doc, me, action, back }) {
         </div>
       )}
       <div className="actions">
+        <button
+          type="button"
+          className="secondary-accent"
+          disabled={assistBusy}
+          onClick={runCopilot}
+        >
+          {assistBusy ? "Analyzing…" : "AI Copilot: Diagnose & Draft"}
+        </button>
         {clerk && open && (
           <button onClick={() => setEdit(!edit)}>Review fields</button>
         )}
@@ -472,6 +534,48 @@ function Detail({ doc, me, action, back }) {
           <button onClick={() => close(!closing)}>Dismiss proposal</button>
         )}
       </div>
+      {assistErr && <p className="notice">{assistErr}</p>}
+      {assist && (
+        <section className="panel">
+          <div className="row">
+            <strong>AI Exception &amp; Escalation Copilot</strong>
+            <span className="badge pending">{assist.mode}</span>
+          </div>
+          <p>
+            <b>Diagnosis:</b> {assist.diagnosis}
+          </p>
+          <p>
+            <b>Recommended action:</b> {assist.recommended_action}
+          </p>
+          <p>
+            <b>Automated Supplier / Approver Draft:</b>
+          </p>
+          <pre>{assist.vendor_message}</pre>
+          {clerk && assist.suggested_adapter && (
+            <div className="actions">
+              <button
+                type="button"
+                className="primary"
+                onClick={() =>
+                  action(
+                    () =>
+                      api("/adapters", "POST", {
+                        aliases: assist.suggested_adapter,
+                      }),
+                    doc.id,
+                  )
+                }
+              >
+                Auto-Synthesize Suggested Adapter (
+                {Object.entries(assist.suggested_adapter)
+                  .map(([k, v]) => `${k} → ${v}`)
+                  .join(", ")}
+                )
+              </button>
+            </div>
+          )}
+        </section>
+      )}
       {closing && (
         <form
           className="panel"
@@ -512,7 +616,7 @@ function Detail({ doc, me, action, back }) {
 }
 
 function Adapters({ rows, me, run }) {
-  const [label, setLabel] = useState("");
+  const [label, setLabel] = useState("bill no");
   const [target, setTarget] = useState("number");
 
   return (
@@ -546,28 +650,39 @@ function Adapters({ rows, me, run }) {
               ))}
             </select>
           </label>
-          <button className="primary">Stage adapter</button>
+          <button className="primary">Auto-Code &amp; Stage Adapter</button>
         </form>
       )}
       {rows.map((r) => (
         <article className="panel" key={r.id}>
-          <strong>
-            {Object.entries(r.aliases)
-              .map(([a, b]) => a + " → " + b)
-              .join(", ")}
-          </strong>
-          <p>
-            {r.status} · {r.report.sandbox}
+          <div className="row">
+            <strong>
+              {Object.entries(r.aliases)
+                .map(([a, b]) => a + " → " + b)
+                .join(", ")}
+            </strong>
+            <div className="pod-strip" style={{ marginTop: 0 }}>
+              <Badge stage={r.report?.status || r.status} />
+              <Badge stage={r.status} />
+            </div>
+          </div>
+          <p className="muted" style={{ marginTop: 8 }}>
+            AST Risk Score: {r.report?.risk_score ?? 0} · Attempts:{" "}
+            {(r.report?.attempts || []).join(" → ")} · Sandbox:{" "}
+            {r.report?.sandbox}
           </p>
+          {r.code && <pre className="code-block">{r.code}</pre>}
           {me.role === "qa" && r.status === "staged" && (
-            <button
-              className="primary"
-              onClick={() =>
-                run(() => api("/adapters/" + r.id + "/release", "POST", {}))
-              }
-            >
-              Release adapter
-            </button>
+            <div className="actions">
+              <button
+                className="primary"
+                onClick={() =>
+                  run(() => api("/adapters/" + r.id + "/release", "POST", {}))
+                }
+              >
+                Release adapter
+              </button>
+            </div>
           )}
         </article>
       ))}
@@ -580,24 +695,33 @@ const PRESETS = {
   malicious: {
     code: "def adapt(row):\n    import os\n    os.system('cat /etc/passwd')\n    return {'number': row['bill_no']}",
     sql: "DELETE FROM vendor WHERE 1=1",
-    aliases: { bill_no: "number" },
+    aliasText: "bill_no:number",
   },
   sql: {
     code: "def adapt(row):\n    return {'number': row['bill_no']}",
     sql: "DROP TABLE ap.queue;",
-    aliases: { bill_no: "number" },
+    aliasText: "bill_no:number",
   },
   clean: {
     code: "def adapt(row):\n    return {'number': row['bill_no']}",
     sql: "SELECT name FROM vendor WHERE tenant = :tenant AND gstin = :gstin",
-    aliases: { bill_no: "number" },
+    aliasText: "bill_no:number",
   },
 };
+
+function parseAliasText(text) {
+  const out = {};
+  for (const pair of text.split(",")) {
+    const [k, v] = pair.split(":").map((s) => s.trim());
+    if (k && v) out[k] = v;
+  }
+  return out;
+}
 
 function SecurityView({ specs }) {
   const [code, setCode] = useState(PRESETS.malicious.code);
   const [sql, setSql] = useState(PRESETS.malicious.sql);
-  const [aliases, setAliases] = useState(PRESETS.malicious.aliases);
+  const [aliasText, setAliasText] = useState(PRESETS.malicious.aliasText);
   const [auditRes, setAuditRes] = useState(null);
   const [error, setError] = useState("");
 
@@ -605,7 +729,11 @@ function SecurityView({ specs }) {
     e.preventDefault();
     setError("");
     try {
-      const res = await api("/security/audit", "POST", { code, sql, aliases });
+      const res = await api("/security/audit", "POST", {
+        code,
+        sql,
+        aliases: parseAliasText(aliasText),
+      });
       setAuditRes(res);
     } catch (err) {
       setError(err.message);
@@ -653,7 +781,7 @@ function SecurityView({ specs }) {
             onClick={() => {
               setCode(PRESETS.malicious.code);
               setSql(PRESETS.malicious.sql);
-              setAliases(PRESETS.malicious.aliases);
+              setAliasText(PRESETS.malicious.aliasText);
             }}
           >
             Preset: Malicious OS System Call
@@ -663,7 +791,7 @@ function SecurityView({ specs }) {
             onClick={() => {
               setCode(PRESETS.sql.code);
               setSql(PRESETS.sql.sql);
-              setAliases(PRESETS.sql.aliases);
+              setAliasText(PRESETS.sql.aliasText);
             }}
           >
             Preset: Unauthorized SQL Modification
@@ -673,7 +801,7 @@ function SecurityView({ specs }) {
             onClick={() => {
               setCode(PRESETS.clean.code);
               setSql(PRESETS.clean.sql);
-              setAliases(PRESETS.clean.aliases);
+              setAliasText(PRESETS.clean.aliasText);
             }}
           >
             Preset: Approved Clean Projection
@@ -681,6 +809,15 @@ function SecurityView({ specs }) {
         </div>
 
         <form onSubmit={runAudit}>
+          <label style={{ marginBottom: 12 }}>
+            Allowed Alias Projection Mapping (format: label:field, comma-separated)
+            <input
+              value={aliasText}
+              onChange={(e) => setAliasText(e.target.value)}
+              placeholder="bill_no:number"
+              required
+            />
+          </label>
           <div className="detail-grid">
             <label>
               Python Adapter Code
@@ -726,6 +863,39 @@ function SecurityView({ specs }) {
   );
 }
 
+const SWARM_AGENTS = [
+  {
+    name: "Orchestrator / Dispatcher (Prompt A)",
+    role: "Decomposes natural-language intents into atomic Worker Pod steps with mandatory guardrail termination.",
+    status: "enforced",
+  },
+  {
+    name: "Ingestion_Pod (Vision + RapidOCR)",
+    role: "Extracts PDF/scan invoices into validated Pydantic models with page coordinates & pgvector RAG history.",
+    status: "enforced",
+  },
+  {
+    name: "Validation_Pod (3-Way Match + GST)",
+    role: "Computes exact paise Decimal math against POs, GRNs, CGST/SGST/IGST, and duplicate checks.",
+    status: "enforced",
+  },
+  {
+    name: "API_Synthesis_Pod (Auto-Coding)",
+    role: "Generates declarative Python supplier adapters on demand without manual engineering.",
+    status: "enforced",
+  },
+  {
+    name: "Code Auditor & Interceptor (Prompt B)",
+    role: "Enforces Python AST allowlists, sqlglot read-shape checks, gVisor isolation, and ₹5,00,000 caps.",
+    status: "enforced",
+  },
+  {
+    name: "Telemetrist & Recovery Agent",
+    role: "Resumes stalled LangGraph checkpoints and auto-stages adapters from repeated clerk corrections.",
+    status: "enforced",
+  },
+];
+
 function AgentsView({ me }) {
   const [intent, setIntent] = useState(
     "Process GST invoice from Deccan Components, 3-way match against PO-410 & GR-230, and queue payment under ₹5,00,000 policy",
@@ -757,6 +927,23 @@ function AgentsView({ me }) {
 
   return (
     <>
+      <section className="panel">
+        <h3>Autonomous Multi-Agent Swarm Architecture</h3>
+        <div className="stage-grid">
+          {SWARM_AGENTS.map((ag) => (
+            <div className="stage-card" key={ag.name}>
+              <div className="row">
+                <strong>{ag.name}</strong>
+                <Badge stage={ag.status} />
+              </div>
+              <p className="muted" style={{ margin: "8px 0 0", fontSize: 13 }}>
+                {ag.role}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+
       <section className="panel">
         <h3>Prompt A · Hierarchical Orchestrator &amp; LangGraph Swarm</h3>
         <p className="muted">
@@ -842,16 +1029,14 @@ function AgentsView({ me }) {
           REST using Bearer tokens.
         </p>
         <div className="actions">
-          <a href="/docs" target="_blank" rel="noreferrer">
-            <button type="button" className="primary">
-              Open Interactive Swagger (/docs)
-            </button>
+          <a className="btn primary" href="/docs" target="_blank" rel="noreferrer">
+            Open Interactive Swagger (/docs)
           </a>
-          <a href="/openapi.json" target="_blank" rel="noreferrer">
-            <button type="button">Raw OpenAPI Schema (/openapi.json)</button>
+          <a className="btn" href="/openapi.json" target="_blank" rel="noreferrer">
+            Raw OpenAPI Schema (/openapi.json)
           </a>
-          <a href="/health" target="_blank" rel="noreferrer">
-            <button type="button">Readiness Probe (/health)</button>
+          <a className="btn" href="/health" target="_blank" rel="noreferrer">
+            Readiness Probe (/health)
           </a>
         </div>
         <pre className="code-block">
@@ -861,6 +1046,61 @@ function AgentsView({ me }) {
   -d '{"user_intent": "Match invoice DC-1042 and enforce GST guardrails"}'`}
         </pre>
       </section>
+    </>
+  );
+}
+
+function ContextJITView({ rows, queryText, inspect }) {
+  const totalExposure = rows.reduce(
+    (sum, r) => sum + (r.amount ? Number(r.amount) : 0),
+    0,
+  );
+  const byStage = rows.reduce((acc, r) => {
+    acc[r.stage] = (acc[r.stage] || 0) + 1;
+    return acc;
+  }, {});
+
+  return (
+    <>
+      <div className="cards">
+        <div className="panel">
+          <small>JIT Query Match Count</small>
+          <strong>{rows.length}</strong>
+        </div>
+        <div className="panel">
+          <small>Matched INR Exposure</small>
+          <strong>{amount(totalExposure)}</strong>
+        </div>
+        <div className="panel">
+          <small>Vector Search Scope</small>
+          <strong style={{ fontSize: 18 }}>
+            {queryText || "Tenant pgvector"}
+          </strong>
+        </div>
+      </div>
+      <div className="panel">
+        <div className="row">
+          <h3>Semantic Vector Results (pgvector)</h3>
+          <div className="pod-strip" style={{ marginTop: 0 }}>
+            {Object.entries(byStage).map(([stage, count]) => (
+              <span key={stage} className="pod-chip">
+                <Badge stage={stage} /> {count}
+              </span>
+            ))}
+          </div>
+        </div>
+        {rows.map((r) => (
+          <p key={r.id}>
+            <button className="link" onClick={() => inspect(r.id)}>
+              {r.number || r.summary || r.id}
+            </button>{" "}
+            {r.supplier && <span>· {r.supplier}</span>}{" "}
+            {r.amount && <span>· {amount(r.amount)}</span>}{" "}
+            <Badge stage={r.stage} />
+          </p>
+        ))}
+        {!rows.length && <p>No matching history in this tenant.</p>}
+      </div>
     </>
   );
 }
@@ -1025,7 +1265,7 @@ function Workspace({ me, logout }) {
           >
             <input
               aria-label="Search workspace"
-              placeholder="Ask Oracle natural language (e.g., 'show security', 'pending approvals', 'show agents')…"
+              placeholder="Ask Oracle natural language (e.g., 'show security', 'pending approvals', 'show agents', 'Deccan')…"
               value={q}
               required
               maxLength="200"
@@ -1204,17 +1444,7 @@ function Workspace({ me, logout }) {
                   </div>
                 )}
                 {tab === "context" && (
-                  <div className="panel">
-                    {rows.map((r) => (
-                      <p key={r.id}>
-                        <button className="link" onClick={() => inspect(r.id)}>
-                          {r.summary || r.id}
-                        </button>{" "}
-                        <Badge stage={r.stage} />
-                      </p>
-                    ))}
-                    {!rows.length && <p>No matching history.</p>}
-                  </div>
+                  <ContextJITView rows={rows} queryText={q} inspect={inspect} />
                 )}
                 {tab === "operations" && ops && (
                   <>

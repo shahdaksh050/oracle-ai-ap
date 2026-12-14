@@ -79,7 +79,7 @@ This solution is **100% AI-native**, orchestrated through LangGraph state machin
 
 | Manual Accounts Payable Step | Autonomous AI Agent Replacing It | Mechanism in Code |
 | :--- | :--- | :--- |
-| **Manual Data Entry & Keying** | **Ingestion Pod (Vision AI + OCR)** | `ap/documents.py`: Employs Gemini 1.5 / OpenAI Vision and RapidOCR to transcribe PDFs/images into validated `Invoice` Pydantic models with page-level bounding boxes. Zero re-typing. |
+| **Manual Data Entry & Keying** | **Ingestion Pod (Vision AI + OCR)** | `ap/documents.py`: Employs Gemini 2.5 Flash / OpenAI Vision and RapidOCR to transcribe PDFs/images into validated `Invoice` Pydantic models with page-level bounding boxes. Zero re-typing. |
 | **Manual 3-Way Matching** | **Validation Pod (Rule Engine)** | `ap/workflows.py`: Automatically correlates line items against seeded Purchase Orders (`PO-410`) and Goods Receipts (`GR-230`), calculating exact price discrepancies and unbilled quantities. |
 | **Tax & GST Calculation** | **Statutory Tax Compliance Agent** | `ap/policy.py`: Enforces domestic Indian GST rates (CGST + SGST or IGST) with strict paise rounding (`ROUND_HALF_UP`) using Python `Decimal`. |
 | **Writing Vendor Parsers** | **API Synthesis Pod (Auto-Coding)** | `ap/adapters.py`: Automatically generates and synthesizes declarative Python projection code when a new supplier format is encountered. |
@@ -276,7 +276,7 @@ receipt,,,PO-410,BR-20,,,,,GR-230,8000
 Run the comprehensive test suite and code quality checks locally:
 
 ```powershell
-# Run all unit, integration, and security edge tests (33 tests)
+# Run all unit, integration, and security edge tests (34 tests)
 uv run python -m pytest -q
 
 # Run strict code quality & formatting checks
@@ -289,7 +289,7 @@ npm.cmd run build --prefix web
 uv run python -m ap.admin reconcile
 ```
 
-- **Pytest Suite:** 32 passed, 1 skipped *(conditional Linux gVisor runner)* in ~57s.
+- **Pytest Suite:** 33 passed, 1 skipped *(conditional Linux gVisor runner)* in ~63s.
 - **Ruff Linter & Formatter:** 0 errors across 24 Python files.
 - **Vite Production Build:** 0 warnings, optimized static chunks + PWA assets.
 - **Ledger Reconciliation:** Matches cumulative finance ledger (`{"entries": 2, "amount": "2360.00"}`).

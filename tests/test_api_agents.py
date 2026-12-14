@@ -157,6 +157,41 @@ def test_maintenance_run_and_sample_invoice(pilot):
     assert pdf.content.startswith(b"%PDF-")
 
 
+def test_workflow_timings_assist_context_and_adapter_code(pilot):
+    p = pilot
+    from ap.sample import fields
+
+    # 1. Standard invoice has LangGraph pod timings and rich context fields
+    ready = p.upload(fields("TRACE-01"))
+    detail = p.request("GET", f"/workflows/{ready['id']}").json()
+    assert [t["pod"] for t in detail["timings"]] == [
+        "Ingestion_Pod",
+        "Validation_Pod",
+        "Database_Pod",
+    ]
+    ctx = p.request("GET", "/context?q=TRACE-01").json()
+    assert ctx[0]["number"] == "TRACE-01" and ctx[0]["amount"] == "1180.00"
+
+    # 2. Exception invoice gets suggested adapter from AI Copilot, isolated across tenants
+    bad = fields("EX-01")
+    bad["bill no"] = bad.pop("number")
+    exc_row = p.upload(bad)
+    assert exc_row["stage"] == "review"
+    assist = p.request("POST", f"/workflows/{exc_row['id']}/assist").json()
+    assert assist["mode"] == "deterministic"
+    assert assist["suggested_adapter"] == {"bill no": "number"}
+    assert "vendor_message" in assist
+    assert (
+        p.request("POST", f"/workflows/{exc_row['id']}/assist", other=True).status_code
+        == 404
+    )
+
+    # 3. Adapters listing includes generated Python code
+    p.request("POST", "/adapters", json={"aliases": {"bill no": "number"}})
+    listed = p.request("GET", "/adapters").json()
+    assert "def adapt(row):" in listed[0]["code"]
+
+
 def test_bootstrap_with_external_dsn(database, tmp_path, monkeypatch):
     admin, _ = database
     cfg_file = tmp_path / "boot-app.json"

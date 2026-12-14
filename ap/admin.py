@@ -73,6 +73,16 @@ def cluster():
             Path(tmp.name).unlink(missing_ok=True)
     args = [binary("pg_ctl"), "-D", str(DATA)]
     if subprocess.run([*args, "status"], check=False, capture_output=True).returncode:
+        pid_file = DATA / "postmaster.pid"
+        if pid_file.exists():
+            # Clean stale lock left by ungraceful container shutdown when no postgres process exists.
+            pid_line = pid_file.read_text(
+                encoding="utf8", errors="ignore"
+            ).splitlines()[:1]
+            if pid_line and pid_line[0].strip().isdigit():
+                comm = Path(f"/proc/{pid_line[0].strip()}/comm")
+                if comm.exists() and "postgres" not in comm.read_text(errors="ignore"):
+                    pid_file.unlink(missing_ok=True)
         subprocess.run(
             [
                 *args,

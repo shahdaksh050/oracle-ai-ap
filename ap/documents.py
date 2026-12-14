@@ -99,7 +99,7 @@ def resolve_model_config():
     if gemini_key := os.environ.get("GEMINI_API_KEY"):
         return {
             "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-            "name": os.environ.get("GEMINI_MODEL", "gemini-1.5-flash"),
+            "name": os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
             "headers": {"Authorization": f"Bearer {gemini_key}"},
         }
     if openai_key := os.environ.get("OPENAI_API_KEY"):
