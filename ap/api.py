@@ -142,7 +142,7 @@ def identity(request: Request):
 User = Annotated[Actor, Depends(identity)]
 
 
-@app.get("/health")
+@app.get("/health", tags=["Health & Discovery"])
 def health():
     try:
         cfg = settings()
@@ -161,7 +161,7 @@ def health():
     }
 
 
-@app.get("/.well-known/assetlinks.json")
+@app.get("/.well-known/assetlinks.json", tags=["Health & Discovery"])
 def assetlinks():
     package = os.environ.get("ANDROID_PACKAGE_NAME", "").strip()
     fingerprint = os.environ.get("ANDROID_SHA256_FINGERPRINT", "").strip()
@@ -179,7 +179,7 @@ def assetlinks():
     ]
 
 
-@app.get("/api/demo-accounts")
+@app.get("/api/demo-accounts", tags=["Authentication"])
 def demo_accounts():
     cfg = settings()
     if cfg.get("environment") != "synthetic":
@@ -202,7 +202,7 @@ def demo_accounts():
     return {"environment": "synthetic", "accounts": accounts}
 
 
-@app.post("/api/session")
+@app.post("/api/session", tags=["Authentication"])
 def login(body: SignIn, response: Response):
     actor = authenticate(body.token)
     cfg = settings()
@@ -218,13 +218,13 @@ def login(body: SignIn, response: Response):
     return actor
 
 
-@app.delete("/api/session")
+@app.delete("/api/session", tags=["Authentication"])
 def logout(response: Response):
     response.delete_cookie("ap_session")
     return {"signed_out": True}
 
 
-@app.get("/api/me")
+@app.get("/api/me", tags=["Authentication"])
 def me(actor: User):
     with transaction(actor) as db:
         mode = db.execute("SELECT queue_enabled FROM controls").fetchone()
@@ -236,7 +236,7 @@ def me(actor: User):
     }
 
 
-@app.get("/api/workflows")
+@app.get("/api/workflows", tags=["Workflows & Ingestion"])
 def inbox(actor: User):
     with transaction(actor) as db:
         return db.execute("""SELECT w.id,stage,version,fields->>'number' number,fields->>'supplier' supplier,
@@ -244,14 +244,14 @@ def inbox(actor: User):
             ORDER BY created DESC""").fetchall()
 
 
-@app.post("/api/workflows", status_code=201)
+@app.post("/api/workflows", status_code=201, tags=["Workflows & Ingestion"])
 def upload(actor: User, file: Annotated[UploadFile, File()]):
     actor.require("clerk")
     wid = workflows.start(actor, file.filename or "document", file.file.read(LIMIT + 1))
     return workflows.resume(actor, wid)
 
 
-@app.get("/api/workflows/{wid}")
+@app.get("/api/workflows/{wid}", tags=["Workflows & Ingestion"])
 def details(wid: UUID, actor: User):
     with transaction(actor) as db:
         row = workflow(db, wid)
@@ -272,7 +272,7 @@ def details(wid: UUID, actor: User):
         return row
 
 
-@app.get("/api/workflows/{wid}/source")
+@app.get("/api/workflows/{wid}/source", tags=["Workflows & Ingestion"])
 def source(wid: UUID, actor: User):
     with transaction(actor) as db:
         row = workflow(db, wid)
@@ -287,12 +287,12 @@ def source(wid: UUID, actor: User):
     )
 
 
-@app.post("/api/workflows/{wid}/resume")
+@app.post("/api/workflows/{wid}/resume", tags=["Workflows & Ingestion"])
 def resume(wid: UUID, actor: User):
     return workflows.resume(actor, wid)
 
 
-@app.put("/api/workflows/{wid}/fields")
+@app.put("/api/workflows/{wid}/fields", tags=["Workflows & Ingestion"])
 def correct(wid: UUID, body: Correction, actor: User):
     return workflows.correct(
         actor,
@@ -304,17 +304,17 @@ def correct(wid: UUID, body: Correction, actor: User):
     )
 
 
-@app.post("/api/workflows/{wid}/submit")
+@app.post("/api/workflows/{wid}/submit", tags=["Approvals & Batches"])
 def submit(wid: UUID, body: Version, actor: User):
     return workflows.submit(actor, wid, body.version)
 
 
-@app.post("/api/workflows/{wid}/approve")
+@app.post("/api/workflows/{wid}/approve", tags=["Approvals & Batches"])
 def approve(wid: UUID, body: Version, actor: User):
     return workflows.approve(actor, wid, body.version)
 
 
-@app.post("/api/workflows/{wid}/dismiss")
+@app.post("/api/workflows/{wid}/dismiss", tags=["Workflows & Ingestion"])
 def dismiss(wid: UUID, body: Dismiss, actor: User):
     return workflows.dismiss(actor, wid, body.version, body.reason)
 
@@ -323,17 +323,63 @@ class AssistResponse(Strict):
     diagnosis: str = Field(min_length=2, max_length=600)
     recommended_action: str = Field(min_length=2, max_length=600)
     suggested_adapter: dict[str, str] | None = None
+    suggested_fields: dict[str, Any] | None = None
+    suggested_page: int | None = None
+    suggested_reason: str | None = None
     vendor_message: str = Field(min_length=2, max_length=1000)
 
 
-@app.post("/api/workflows/{wid}/assist")
+COMMON_ALIASES = {
+    "bill no": "number",
+    "bill number": "number",
+    "inv no": "number",
+    "invoice no": "number",
+    "bill date": "date",
+    "vendor": "supplier",
+    "supplier gstin": "supplier",
+}
+
+
+def _auto_repair_from_pdf(blob: bytes, mime: str, current_fields: dict[str, Any]):
+    if mime != "application/pdf":
+        return None, None
+    from pypdf import PdfReader
+
+    rows = []
+    present_labels = set()
+    for page_no, page in enumerate(PdfReader(io.BytesIO(blob)).pages, 1):
+        for line in (page.extract_text() or "").splitlines():
+            rows.append((page_no, line))
+            label, sep, _ = line.partition(":")
+            if sep:
+                present_labels.add(label.strip().lower())
+    candidate, _, issues = documents.labelled(rows, COMMON_ALIASES)
+    if issues:
+        return None, None
+    try:
+        validated = Invoice.model_validate(candidate).model_dump(mode="json")
+    except ValidationError:
+        return None, None
+    if validated == current_fields:
+        return None, None
+    used_aliases = {
+        k: v
+        for k, v in COMMON_ALIASES.items()
+        if k in present_labels and k not in Invoice.model_fields
+    }
+    return validated, (used_aliases or None)
+
+
+@app.post("/api/workflows/{wid}/assist", tags=["AI Agents & Copilot"])
 def assist(wid: UUID, actor: User):
-    """AI Exception & Escalation Copilot: diagnose workflow issues and draft next actions."""
+    """AI Exception & Escalation Copilot: diagnose workflow issues, auto-repair aliases, and draft messages."""
     with transaction(actor) as db:
         row = workflow(db, wid)
+        blob, mime = read_object(db, actor, row["document_id"])
     issues = row["issues"] or []
     fields_data = row["fields"] or {}
     stage_name = row["stage"]
+    repaired_fields, repaired_aliases = _auto_repair_from_pdf(blob, mime, fields_data)
     mode = "deterministic"
     result = None
     if documents.resolve_model_config():
@@ -351,6 +397,14 @@ def assist(wid: UUID, actor: User):
             )
             raw = documents.model_json([{"role": "user", "content": prompt}])
             result = AssistResponse.model_validate(raw)
+            if repaired_fields and not result.suggested_fields:
+                result.suggested_fields = repaired_fields
+                result.suggested_page = 1
+                result.suggested_reason = (
+                    "AI Copilot auto-mapped supplier label from source page 1"
+                )
+            if repaired_aliases and not result.suggested_adapter:
+                result.suggested_adapter = repaired_aliases
             mode = "llm"
         except (
             httpx.HTTPError,
@@ -364,11 +418,29 @@ def assist(wid: UUID, actor: User):
                 "Assist inference unavailable (%s)", type(exc).__name__
             )
     if result is None:
-        inv_no = fields_data.get("number") or "Unidentified Invoice"
+        inv_no = (
+            (repaired_fields or {}).get("number")
+            or fields_data.get("number")
+            or "Unidentified Invoice"
+        )
         supplier = fields_data.get("supplier") or "Vendor"
         total = fields_data.get("total") or "0.00"
-        suggested_adapter = None
-        if any("number" in i.lower() for i in issues):
+        suggested_adapter = repaired_aliases
+        if repaired_fields:
+            diagnosis = (
+                "AI Copilot detected an unmapped supplier label in the source PDF "
+                f"({', '.join(f'{k} -> {v}' for k, v in (repaired_aliases or {}).items())}) "
+                f"and reconstructed valid invoice '{inv_no}'."
+            )
+            recommended_action = (
+                "Click 'Apply AI Auto-Fix & Re-Validate' to populate the missing field automatically, "
+                "or auto-synthesize the supplier adapter."
+            )
+            vendor_message = (
+                f"Hello {supplier}, we processed invoice {inv_no} totaling INR {total}. "
+                "Please include canonical field headers on future PDFs for zero-touch settlement."
+            )
+        elif any("number" in i.lower() for i in issues):
             suggested_adapter = {"bill no": "number"}
             diagnosis = (
                 "Invoice identifier is missing due to an unmapped supplier label "
@@ -415,6 +487,13 @@ def assist(wid: UUID, actor: User):
             diagnosis=diagnosis,
             recommended_action=recommended_action,
             suggested_adapter=suggested_adapter,
+            suggested_fields=repaired_fields,
+            suggested_page=1 if repaired_fields else None,
+            suggested_reason=(
+                "AI Copilot auto-mapped supplier label from source page 1"
+                if repaired_fields
+                else None
+            ),
             vendor_message=vendor_message,
         )
     return {
@@ -433,17 +512,17 @@ class BatchInput(Strict):
     items: list[Member] = Field(min_length=2, max_length=50)
 
 
-@app.post("/api/batches")
+@app.post("/api/batches", tags=["Approvals & Batches"])
 def batch_submit(body: BatchInput, actor: User):
     return batches.submit_batch(actor, body.items)
 
 
-@app.post("/api/batches/{bid}/approve")
+@app.post("/api/batches/{bid}/approve", tags=["Approvals & Batches"])
 def batch_approve(bid: UUID, actor: User):
     return batches.approve_batch(actor, bid)
 
 
-@app.get("/api/queue")
+@app.get("/api/queue", tags=["Approvals & Batches"])
 def queue(actor: User):
     with transaction(actor) as db:
         return db.execute(
@@ -451,7 +530,7 @@ def queue(actor: User):
         ).fetchall()
 
 
-@app.get("/api/context")
+@app.get("/api/context", tags=["AI Agents & Copilot"])
 def context(actor: User, q: str = Query(min_length=1, max_length=200)):
     with transaction(actor) as db:
         return db.execute(
@@ -504,7 +583,7 @@ def _view_choice_for_query(q: str) -> dict[str, Any]:
     return {"component": "context", "query": q}
 
 
-@app.get("/api/view")
+@app.get("/api/view", tags=["AI Agents & Copilot"])
 def view(actor: User, q: str = Query(max_length=200)):
     if documents.resolve_model_config():
         try:
@@ -589,7 +668,7 @@ def _deterministic_orchestration(
     return ExecutionGraph(workflow_id=wf_id, steps=steps)
 
 
-@app.post("/api/orchestrate")
+@app.post("/api/orchestrate", tags=["AI Agents & Copilot"])
 def orchestrate(body: OrchestrateInput, actor: User):
     """Prompt A: Hierarchical Orchestrator / Dispatcher Agent."""
     mode = "deterministic"
@@ -658,7 +737,7 @@ def orchestrate(body: OrchestrateInput, actor: User):
     }
 
 
-@app.post("/api/maintenance/run")
+@app.post("/api/maintenance/run", tags=["AI Agents & Copilot"])
 def run_maintenance(actor: User):
     """Trigger a single Telemetrist & Workflow Recovery cycle for the active tenant."""
     actor.require("clerk", "qa")
@@ -669,7 +748,7 @@ def run_maintenance(actor: User):
     }
 
 
-@app.get("/api/sample-invoice")
+@app.get("/api/sample-invoice", tags=["Workflows & Ingestion"])
 def sample_invoice(actor: User):
     """Return a synthetic sample tax invoice PDF for live evaluation."""
     buf = io.BytesIO()
@@ -681,7 +760,7 @@ def sample_invoice(actor: User):
     )
 
 
-@app.get("/api/security/specs")
+@app.get("/api/security/specs", tags=["Security Interceptor & Adapters"])
 def security_specs(actor: User):
     return {
         "policy_version": POLICY,
@@ -727,7 +806,7 @@ def security_specs(actor: User):
     }
 
 
-@app.post("/api/security/audit")
+@app.post("/api/security/audit", tags=["Security Interceptor & Adapters"])
 def security_audit(body: SecurityAuditInput, actor: User):
     ast_result = adapters.audit(body.code, body.aliases)
     sql_result = adapters.inspect_sql(body.sql) if body.sql else True
@@ -746,7 +825,7 @@ def security_audit(body: SecurityAuditInput, actor: User):
     }
 
 
-@app.get("/api/operations")
+@app.get("/api/operations", tags=["Operations & Audit"])
 def operations(actor: User):
     with transaction(actor) as db:
         stages = db.execute(
@@ -767,12 +846,16 @@ def operations(actor: User):
         }
 
 
-@app.post("/api/adapters")
+class AdapterPreviewInput(Strict):
+    sample_row: dict[str, str] | None = None
+
+
+@app.post("/api/adapters", tags=["Security Interceptor & Adapters"])
 def stage(body: AdapterInput, actor: User):
     return adapters.stage(actor, body.aliases)
 
 
-@app.get("/api/adapters")
+@app.get("/api/adapters", tags=["Security Interceptor & Adapters"])
 def adapters_list(actor: User):
     with transaction(actor) as db:
         return db.execute(
@@ -780,7 +863,37 @@ def adapters_list(actor: User):
         ).fetchall()
 
 
-@app.post("/api/adapters/{aid}/release")
+@app.post("/api/adapters/{aid}/preview", tags=["Security Interceptor & Adapters"])
+def preview_adapter(aid: UUID, body: AdapterPreviewInput, actor: User):
+    """Execute an AST-verified synthetic dry-run of a staged adapter without bypassing gVisor release."""
+    with transaction(actor) as db:
+        row = db.execute(
+            "SELECT id,aliases,code,status FROM adapter WHERE id=%s", (aid,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Adapter unavailable.")
+    audit_report = adapters.audit(row["code"], row["aliases"])
+    if audit_report["status"] != "APPROVED":
+        raise HTTPException(400, "Adapter failed Stage 1 AST audit.")
+    sample_input = body.sample_row or {
+        label: f"SYNTH-{i}" for i, label in enumerate(row["aliases"], 1)
+    }
+    projected = {
+        canonical_key: sample_input[label]
+        for label, canonical_key in row["aliases"].items()
+        if label in sample_input
+    }
+    return {
+        "adapter_id": row["id"],
+        "release_status": row["status"],
+        "ast_status": audit_report["status"],
+        "execution_mode": "synthetic-ast-preview",
+        "sample_input": sample_input,
+        "projected_output": projected,
+    }
+
+
+@app.post("/api/adapters/{aid}/release", tags=["Security Interceptor & Adapters"])
 def release(aid: UUID, actor: User):
     return adapters.release(actor, aid)
 

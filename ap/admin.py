@@ -91,7 +91,7 @@ def cluster():
                 "-l",
                 str(HOME / "postgres.log"),
                 "-o",
-                f"-h 127.0.0.1 -p {cfg['port']}",
+                f"-h 127.0.0.1 -p {cfg['port']} -c shared_buffers=32MB -c max_connections=25",
             ],
             check=True,
         )

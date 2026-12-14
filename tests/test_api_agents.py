@@ -172,7 +172,7 @@ def test_workflow_timings_assist_context_and_adapter_code(pilot):
     ctx = p.request("GET", "/context?q=TRACE-01").json()
     assert ctx[0]["number"] == "TRACE-01" and ctx[0]["amount"] == "1180.00"
 
-    # 2. Exception invoice gets suggested adapter from AI Copilot, isolated across tenants
+    # 2. Exception invoice gets suggested adapter & auto-fix fields from AI Copilot, isolated across tenants
     bad = fields("EX-01")
     bad["bill no"] = bad.pop("number")
     exc_row = p.upload(bad)
@@ -180,16 +180,39 @@ def test_workflow_timings_assist_context_and_adapter_code(pilot):
     assist = p.request("POST", f"/workflows/{exc_row['id']}/assist").json()
     assert assist["mode"] == "deterministic"
     assert assist["suggested_adapter"] == {"bill no": "number"}
+    assert assist["suggested_fields"]["number"] == "EX-01"
+    assert assist["suggested_page"] == 1
     assert "vendor_message" in assist
     assert (
         p.request("POST", f"/workflows/{exc_row['id']}/assist", other=True).status_code
         == 404
     )
+    # Apply AI Auto-Fix fields -> workflow transitions directly to ready
+    fixed = p.request(
+        "PUT",
+        f"/workflows/{exc_row['id']}/fields",
+        json={
+            "fields": assist["suggested_fields"],
+            "page": assist["suggested_page"],
+            "reason": assist["suggested_reason"],
+            "version": exc_row["version"],
+        },
+    ).json()
+    assert fixed["stage"] == "ready"
 
-    # 3. Adapters listing includes generated Python code
-    p.request("POST", "/adapters", json={"aliases": {"bill no": "number"}})
+    # 3. Adapters listing includes generated Python code and supports AST-verified synthetic preview
+    staged = p.request(
+        "POST", "/adapters", json={"aliases": {"bill no": "number"}}
+    ).json()
     listed = p.request("GET", "/adapters").json()
     assert "def adapt(row):" in listed[0]["code"]
+    preview = p.request(
+        "POST",
+        f"/adapters/{staged['id']}/preview",
+        json={"sample_row": {"bill no": "SYN-42"}},
+    ).json()
+    assert preview["ast_status"] == "APPROVED"
+    assert preview["projected_output"] == {"number": "SYN-42"}
 
 
 def test_bootstrap_with_external_dsn(database, tmp_path, monkeypatch):

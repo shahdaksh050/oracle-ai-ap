@@ -602,27 +602,51 @@ function Detail({ doc, me, action, back }) {
             <strong>Supplier / Approver message draft:</strong>
           </p>
           <pre>{assist.vendor_message}</pre>
-          {clerk && assist.suggested_adapter && (
+          {(clerk && (assist.suggested_fields || assist.suggested_adapter)) && (
             <div className="actions">
-              <button
-                type="button"
-                className="primary"
-                onClick={() =>
-                  action(
-                    () =>
-                      api("/adapters", "POST", {
-                        aliases: assist.suggested_adapter,
-                      }),
-                    doc.id,
+              {assist.suggested_fields && (
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={async () => {
+                    const ok = await mutate(
+                      "/fields",
+                      {
+                        fields: assist.suggested_fields,
+                        page: assist.suggested_page || 1,
+                        reason:
+                          assist.suggested_reason ||
+                          "AI Copilot auto-remediated invoice fields",
+                        version: doc.version,
+                      },
+                      "PUT",
+                    );
+                    if (ok) setAssist(null);
+                  }}
+                >
+                  Apply AI Auto-Fix &amp; Re-Validate
+                </button>
+              )}
+              {assist.suggested_adapter && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    action(
+                      () =>
+                        api("/adapters", "POST", {
+                          aliases: assist.suggested_adapter,
+                        }),
+                      doc.id,
+                    )
+                  }
+                >
+                  Auto-Synthesize Adapter (
+                  {Object.entries(assist.suggested_adapter)
+                    .map(([k, v]) => `${k} → ${v}`)
+                    .join(", ")}
                   )
-                }
-              >
-                Auto-Synthesize Suggested Adapter (
-                {Object.entries(assist.suggested_adapter)
-                  .map(([k, v]) => `${k} → ${v}`)
-                  .join(", ")}
-                )
-              </button>
+                </button>
+              )}
             </div>
           )}
         </section>
@@ -766,6 +790,18 @@ function Detail({ doc, me, action, back }) {
 function Adapters({ rows, me, run }) {
   const [label, setLabel] = useState("bill no");
   const [target, setTarget] = useState("number");
+  const [preview, setPreview] = useState({});
+  const [previewErr, setPreviewErr] = useState("");
+
+  async function runPreview(id) {
+    setPreviewErr("");
+    try {
+      const res = await api(`/adapters/${id}/preview`, "POST", {});
+      setPreview((prev) => ({ ...prev, [id]: res }));
+    } catch (err) {
+      setPreviewErr(err.message);
+    }
+  }
 
   return (
     <>
@@ -801,6 +837,12 @@ function Adapters({ rows, me, run }) {
           <button className="primary">Auto-Code &amp; Stage Adapter</button>
         </form>
       )}
+      {previewErr && (
+        <div className="verdict risk">
+          <p className="verdict-title">Dry-run failed</p>
+          <p>{previewErr}</p>
+        </div>
+      )}
       {rows.map((r) => (
         <article className="panel" key={r.id}>
           <div className="row" style={{ marginBottom: 10 }}>
@@ -829,8 +871,15 @@ function Adapters({ rows, me, run }) {
             </div>
           </dl>
           {r.code && <pre className="code-block">{r.code}</pre>}
-          {me.role === "qa" && r.status === "staged" && (
-            <div className="actions">
+          <div className="actions">
+            <button
+              type="button"
+              className="subtle"
+              onClick={() => runPreview(r.id)}
+            >
+              Test Auto-Coded Projection
+            </button>
+            {me.role === "qa" && r.status === "staged" && (
               <button
                 className="primary"
                 onClick={() =>
@@ -839,6 +888,14 @@ function Adapters({ rows, me, run }) {
               >
                 Release adapter
               </button>
+            )}
+          </div>
+          {preview[r.id] && (
+            <div className="verdict positive" style={{ marginTop: 10 }}>
+              <p className="verdict-title">
+                AST-Verified Synthetic Dry-Run ({preview[r.id].execution_mode})
+              </p>
+              <pre>{JSON.stringify(preview[r.id], null, 2)}</pre>
             </div>
           )}
         </article>
