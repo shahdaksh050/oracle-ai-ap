@@ -9,7 +9,7 @@
 
 - **Builder:** Daksh (Solo Candidate / Applicant)
 - **GitHub Repository:** `shahdaksh050/oracle-ai-ap`
-- **Evaluation Deployment:** Live Demo Ready via Render / Docker Compose / Native Desktop App & PWA
+- **Evaluation Deployment:** [Live Demo on Render](https://oracle-ai-ap-platform.onrender.com/) · [API Docs](https://oracle-ai-ap-platform.onrender.com/docs) · Docker Compose · Desktop App & PWA
 
 ---
 
@@ -30,13 +30,13 @@ Instead of legacy static ERP menus, the suite operates as an **agentic workspace
 
 ```mermaid
 flowchart TD
-    subgraph Client Layer
+    subgraph client ["Client Layer"]
         A["Enterprise User / Evaluator"] --> B["Natural Language Search (JIT UI)"]
         A --> C["React / Tailwind Dashboard"]
         A --> D["Native Desktop App (Edge/Chrome App Mode)"]
     end
 
-    subgraph Layer 2: Hierarchical Multi-Agent Bus (LangGraph)
+    subgraph bus ["Layer 2: Hierarchical Multi-Agent Bus (LangGraph)"]
         B --> E["Prompt A: Orchestrator / Dispatcher"]
         E --> F["Ingestion_Pod<br/>(Gemini/OpenAI Vision + RapidOCR)"]
         F --> G["Validation_Pod<br/>(3-Way Match & Paise Math)"]
@@ -45,13 +45,13 @@ flowchart TD
         E --> J["Telemetrist / Self-Healing Agent<br/>(Anomaly Detection & Maintenance)"]
     end
 
-    subgraph Layer 3: The Oracle Security Interceptor
+    subgraph guard ["Layer 3: The Oracle Security Interceptor"]
         I --> K["Stage 1: Static AST Firewall<br/>(Allowlist & SELECT-only SQL)"]
         K --> L["Stage 2: Virtual Sandbox<br/>(runsc / gVisor: 3s, 128MB, No Net)"]
         L --> M["Stage 3: Deterministic Rule Matrix<br/>(₹5,00,000 Cap, Forced RLS)"]
     end
 
-    subgraph Layer 1: Relational & Vector Storage
+    subgraph store ["Layer 1: Relational & Vector Storage"]
         H --> N[("PostgreSQL + pgvector<br/>Tenant RLS Isolation")]
         M --> O[("Authorized Internal<br/>Payment Queue")]
     end
@@ -162,18 +162,20 @@ The platform is designed API-first. Any external autonomous agent, ERP system, o
 ```python
 import httpx
 
-API_BASE = "http://127.0.0.1:8765/api"
-CLERK_KEY = "Mx_-YEv-3sSdg9bGM1ej-6jiBVAuTFQJmCYjSS-gA2M"
+API_BASE = "https://oracle-ai-ap-platform.onrender.com/api"
+# Fetch a synthetic demo token (or use your workspace key from .runtime/demo-keys.json)
+accts = httpx.get(f"{API_BASE}/demo-accounts").json()["accounts"]
+CLERK_KEY = next(a["token"] for a in accts if a["user"] == "saffron-clerk")
 headers = {"Authorization": f"Bearer {CLERK_KEY}"}
 
 # 1. Ingest an invoice programmatically
 with open("invoice.pdf", "rb") as f:
     res = httpx.post(f"{API_BASE}/workflows", headers=headers, files={"file": f})
-workflow_id = res.json()["workflow_id"]
+workflow_id = res.json()["id"]
 
 # 2. Query extraction and 3-way match status
 status = httpx.get(f"{API_BASE}/workflows/{workflow_id}", headers=headers).json()
-print("3-Way Match Status:", status["fields"]["status"])
+print("Workflow Stage:", status["stage"])
 
 # 3. Query via Natural Language JIT engine
 view = httpx.get(
